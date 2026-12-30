@@ -86,6 +86,39 @@ int main(void) {
         answer = 0;
         assert(legacy() && errno == EBUSY);
         assert(calls == 8 && reports == 8);
+
+        sample.root = "/test/fm.app";
+        sample.executable = "/test/fm.app/Contents/MacOS/Football Manager 27";
+        sample.count = 2;
+        sample.libraries[0].path = "/test/fm.app/Contents/PlugIns/game_plugin.bundle/Contents/Frameworks/libsteam_api.dylib";
+        sample.libraries[1].path = "/test/fm.app/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin";
+        bind.image = &sample.libraries[1].image;
+        DeckClientInit plugin = (DeckClientInit)(uintptr_t)DeckNativeService(&bind, 1, name, provider, exact);
+        assert(plugin == observed);
+        answer = 2;
+        message[0] = 0;
+        assert(plugin(versions, message) == 2);
+        assert(errno == ENOTCONN && !strcmp(message, "client diagnostic"));
+        sample.executable = "/test/fm.app/Contents/MacOS/Football Manager 27 Demo";
+        DeckLegacyInit demo = (DeckLegacyInit)(uintptr_t)DeckNativeService(&bind, 1, "_SteamAPI_Init", provider, (uintptr_t)raw);
+        assert(demo == legacy);
+        answer = 0;
+        assert(demo() && errno == EBUSY);
+        assert(calls == 10 && reports == 10);
+        assert(DeckNativeService(&bind, 1, name, "other", exact) == exact);
+        assert(DeckNativeService(&bind, 0, name, provider, exact) == exact);
+        assert(DeckNativeService(&bind, 1, "_SteamAPI_Shutdown", provider, exact) == exact);
+        bind.image = &other;
+        assert(DeckNativeService(&bind, 1, name, provider, exact) == exact);
+        bind.image = &sample.libraries[1].image;
+        sample.executable = "/test/fm.app/Contents/MacOS/Football Manager 26";
+        assert(DeckNativeService(&bind, 1, name, provider, exact) == exact);
+        sample.executable = "/test/fm.app/Contents/MacOS/Football Manager 27";
+        sample.libraries[0].path = "/copy/fm.app/Contents/PlugIns/game_plugin.bundle/Contents/Frameworks/libsteam_api.dylib";
+        assert(DeckNativeService(&bind, 1, name, provider, exact) == exact);
+        sample.libraries[0].path = "/test/fm.app/Contents/PlugIns/game_plugin.bundle/Contents/Frameworks/libsteam_api.dylib";
+        sample.libraries[1].path = "/test/fm.app/Contents/PlugIns/other.bundle/Contents/MacOS/game_plugin";
+        assert(DeckNativeService(&bind, 1, name, provider, exact) == exact);
         puts("PASS: native Steam status, exact provider, unmodified result, arguments, diagnostics and errno");
     }
 }
