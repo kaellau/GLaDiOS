@@ -529,6 +529,26 @@ extension SteamMacCheck {
         precondition(DeckMacBundle.isArmMacLibrary(directory.appendingPathComponent(prefix + "Frameworks/library.dylib")))
         precondition(!DeckMacBundle.isArmMacLibrary(directory.appendingPathComponent(prefix + "MacOS/Test")))
         precondition(!DeckMacBundle.isArmMacLibrary(directory.appendingPathComponent("intel")))
+        let fmPrefix = "fm.app/Contents/"
+        let fmPlugin = "PlugIns/game_plugin.bundle/Contents/"
+        let engine = ["Frameworks/UnityPlayer.dylib", "Frameworks/GameAssembly.dylib",
+                      fmPlugin + "MacOS/game_plugin"]
+        let privateFiles = ["PlugIns/GadsmeMacPlugin.bundle/Contents/MacOS/GadsmePlugin",
+                            fmPlugin + "Frameworks/libsteam_api.dylib",
+                            fmPlugin + "Frameworks/libEOSSDK-Mac-Shipping.dylib",
+                            fmPlugin + "Frameworks/PlayFabPartyMac.framework/Versions/A/PlayFabPartyMac",
+                            fmPlugin + "Frameworks/PlayFabMultiplayerFramework_macOS.framework/Versions/A/PlayFabMultiplayerFramework_macOS"]
+        let unrelated = [fmPlugin + "Frameworks/libOther.dylib", fmPlugin + "MacOS/helper",
+                         "PlugIns/GadsmeMacPlugin.bundle/Contents/Resources/GadsmePlugin"]
+        func plan(_ paths: [String]) -> [String] {
+            DeckMacTrial.Source.runtimeFiles(in: paths.map { fmPrefix + $0 }, prefix: fmPrefix)
+        }
+        precondition(plan(engine + privateFiles + unrelated + privateFiles) ==
+                     (Array(engine.dropFirst()) + privateFiles).map { fmPrefix + $0 }.sorted())
+        precondition(plan(Array(engine.dropLast()) + privateFiles) == [fmPrefix + engine[1]])
+        precondition(plan(privateFiles).isEmpty)
+        precondition(runtime((engine + privateFiles).map { prefix + $0 }) ==
+                     Set(engine.dropFirst().map { prefix + $0 }))
         let dataFolder = prefix + "Resources/Data/Managed/"
         let scripts = ["mscorlib.dll", "UnityEngine.CoreModule.dll", "Game.dll"].map { dataFolder + $0 }
         let full = [unity, mono] + scripts + [dataFolder + "Other/Ignore.dll", "Other.app/Contents/Game.dll"]

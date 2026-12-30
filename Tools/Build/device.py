@@ -83,7 +83,7 @@ def compile_target(project, target, out):
     return out / PRODUCTS
 
 
-def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=False, ngx_probe=False, fx_probe=False):
+def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=False, ngx_probe=False, fx_probe=False, render_icons=True):
     native = work / 'native'
     run('/usr/bin/tar', '-xJf', archive, '-C', work)
     run(sys.executable, '-B', TOOLS / 'restore.py', work / 'bcd-0.1.1023', native,
@@ -113,7 +113,8 @@ def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=F
     app = native / 'app'
     run(sys.executable, '-B', native / 'tools/stikjit-interface-compat.py',
         app / 'Frameworks/StikJIT.xcframework')
-    run('bash', TOOLS / 'assets.sh', env=dict(os.environ, IDECK_WORK=str(work)))
+    if render_icons:
+        run('bash', TOOLS / 'assets.sh', env=dict(os.environ, IDECK_WORK=str(work)))
     products = compile_target(app / 'Madeira.xcodeproj', 'Madeira', work)
     return products / 'Madeira.app/Madeira'
 

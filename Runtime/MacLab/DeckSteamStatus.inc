@@ -58,14 +58,38 @@ static void *DeckServiceSymbol(const GuestLinkSet *set, const char *symbol, void
     return (void *)DeckObserveBooleanInit;
 }
 
-// Only accept a direct import by the executable from the verified library
-// that actually supplied the entry. Neither look up nor supply missing APIs.
+// FM27 imports Steam through a Unity bundle. Match the verified importer and
+// supplier in the same application, using GuestLink's canonical paths.
+static bool DeckFM27SteamImport(const GuestBinder *binder, const GuestLibrary *lib, const char *symbol) {
+    if (strcmp(symbol, "_SteamInternal_SteamAPI_Init") && strcmp(symbol, "_SteamAPI_Init")) return false;
+    const GuestLinkSet *set = binder->set;
+    if (!set->root || !set->executable || !lib->path) return false;
+    const char *bundle = strrchr(set->root, '/');
+    if (!bundle || strcmp(bundle, "/fm.app")) return false;
+    size_t n = strlen(set->root);
+    if (strncmp(set->executable, set->root, n) ||
+        (strcmp(set->executable + n, "/Contents/MacOS/Football Manager 27") &&
+         strcmp(set->executable + n, "/Contents/MacOS/Football Manager 27 Demo"))) return false;
+    if (strncmp(lib->path, set->root, n) ||
+        strcmp(lib->path + n, "/Contents/PlugIns/game_plugin.bundle/Contents/Frameworks/libsteam_api.dylib"))
+        return false;
+    for (size_t i = 0; i < set->count; i++) {
+        const GuestLibrary *caller = &set->libraries[i];
+        if (&caller->image == binder->image)
+            return caller->path && !strncmp(caller->path, set->root, n) &&
+                !strcmp(caller->path + n, "/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin");
+    }
+    return false;
+}
+
+// Only accept a direct import from the verified library that actually
+// supplied the entry. Neither look up nor supply missing APIs.
 static uint64_t DeckNativeService(const GuestBinder *binder, int ordinal, const char *symbol,
                                   const char *provider, uint64_t value) {
     if (!value || !symbol || symbol[0] != '_' || strncmp(symbol + 1, "Steam", 5) ||
-        ordinal <= 0 || !provider || !binder || !binder->set || !binder->image ||
-        binder->image != binder->set->executable_image) return value;
+        ordinal <= 0 || !provider || !binder || !binder->set || !binder->image) return value;
     const GuestLibrary *lib = gl_library_at(binder->set, value);
     if (!lib || !lib->install_name || strcmp(provider, lib->install_name)) return value;
+    if (binder->image != binder->set->executable_image && !DeckFM27SteamImport(binder, lib, symbol)) return value;
     return (uintptr_t)DeckServiceSymbol(binder->set, symbol + 1, (void *)(uintptr_t)value);
 }

@@ -49,6 +49,19 @@ static void testGraph(void) {
     assert([loaded isEqual:inspect(program, @[plugin, plugin])]);
     assert(!inspect(program, @[@"Player.dylib"]));
     assert(!inspect(program, @[@1]));
+    NSString *fmRoot = [@(actual) stringByAppendingPathComponent:@"fm.app/Contents"];
+    NSString *fmMain = [fmRoot stringByAppendingPathComponent:@"MacOS/Football Manager 27"];
+    NSString *bundle = [fmRoot stringByAppendingPathComponent:@"PlugIns/game_plugin.bundle/Contents"];
+    NSString *simulation = [bundle stringByAppendingPathComponent:@"MacOS/game_plugin"];
+    NSString *party = [bundle stringByAppendingPathComponent:@"Frameworks/PlayFabPartyMac.framework/Versions/A/PlayFabPartyMac"];
+    assert(!inspect(fmMain, @[simulation]));
+    NSArray *fmChoices = @[party, simulation];
+    assert([inspect(fmMain, fmChoices)[@"libraries"] isEqual:fmChoices]);
+    NSString *helper = [bundle stringByAppendingPathComponent:@"MacOS/helper"];
+    assert([fm copyItemAtPath:simulation toPath:helper error:nil]);
+    NSArray *wrongCaller = @[party, helper];
+    assert(!inspect(fmMain, wrongCaller));
+
     NSString *outside = [folder stringByAppendingPathComponent:@"Support.dylib"];
     assert([fm moveItemAtPath:child toPath:outside error:nil]);
     assert(!inspect(program, @[outside]));

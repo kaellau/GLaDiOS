@@ -1,0 +1,57 @@
+name: FM27 Mac Steam IPA
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [xcode-27, macos-26, macos-26-intel]
+        default: xcode-27
+  push:
+    branches: [fm27-mac]
+    paths:
+      - 'App/**'
+      - 'Core/**'
+      - 'Runtime/MacLab/**'
+      - 'Tools/**'
+      - 'Tests/**'
+      - '.github/workflows/fm27-mac.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: fm27-${{ github.ref }}-${{ inputs.runner || 'macos-26-intel' }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'kaellau/GLaDiOS'
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: ${{ inputs.runner == 'xcode-27' && '/Applications/Xcode_27.2.app/Contents/Developer' || '/Applications/Xcode.app/Contents/Developer' }}
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the iOS SDK and Metal compiler
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun metal --version
+          df -h .
+      - name: Compile iOS launcher and Mac runtime
+        run: python3 -B Tools/Build/fm27_host.py ${{ inputs.runner != 'xcode-27' && '--xcode26' || '' }}
+      - name: Verify package
+        working-directory: outputs/fm27mac
+        run: shasum -a 256 -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GLaDiOS-FM27-Mac-${{ github.run_number }}
+          path: |
+            outputs/fm27mac/*.ipa
+            outputs/fm27mac/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -217,6 +217,9 @@ def adapt(runtime: Path, *, distribution=False) -> None:
         }
     }
     return false; // No complete terminal action.""")
+    link = runtime / "GuestLink.c"
+    marker = "bool gl_resolve(const GuestLinkSet *set,"
+    change(link, marker, (LAB / "DeckFM27Link.inc").read_text() + "\n" + marker)
     # A Unity native plug-in can use @rpath for another direct plug-in
     # without declaring LC_RPATH. Only match an already selected sibling,
     # after exhausting normal search paths. The installer verifies both.
@@ -235,6 +238,7 @@ def adapt(runtime: Path, *, distribution=False) -> None:
                 }
             }
         }
+        if (deckFM27Resolve(set, from, from_path, name + 7, out, size)) return true;
 """ + fallback)
     # The same packing occurs in UnityPlayer and its native plug-ins. An
     # ordinary bind may land exactly on the boundary without trailing
