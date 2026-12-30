@@ -43,14 +43,16 @@ def build(work, ipa, info, cache):
     pair = rdr2_runtime.locked()
     rdr2_runtime.resolve(cache, False, pair)
     device.run(sys.executable, "-B", device.MAC_BUILD, "--cache", cache.parent / "MacLab/archives",
-               "--output", work / "mac")
-    host = device.compile_host(work, stock, engine, tools, bison, cache=cache, rdr2=bool(pair))
+               "--output", work / "mac", "--native-only")
+    host = device.compile_host(work, stock, engine, tools, bison, cache=cache, rdr2=bool(pair), render_icons=False)
 
     stage = work / "input"
     device.run("ditto", "-x", "-k", ipa, stage)
     app, kit = stage / "Payload/Madeira.app", stage / u.KIT
     provider = kit / "Optional" / u.TUNNEL
     u.check_requests(app, provider)
+    # This launcher uses the v0.5.0 asset catalog and the unchanged Mono and
+    # CLR payload. Only the native ARM64 Mac adapters and engine are replaced.
     device.replace_host(work, host, app)
     product = work / "mac/product"
     validate = runpy.run_path(str(device.MAC_BUILD.with_name("package_files.py")))["validate"]
@@ -90,8 +92,8 @@ def main():
     if engine_cache.runtime_key(device.ROOT) != engine_cache.RUNTIME_KEY:
         raise ValueError("Source does not match the pinned engine")
     if args.xcode26:
-        if not __debug__ or platform.system() != "Darwin" or platform.machine() != "arm64":
-            raise ValueError("Requires native arm64 Python on macOS with assertions enabled")
+        if not __debug__ or platform.system() != "Darwin" or platform.machine() not in {"arm64", "x86_64"}:
+            raise ValueError("Requires Python on macOS with assertions enabled")
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True)
         if not sdk.startswith("26."):
             raise ValueError("--xcode26 requires an iPhoneOS 26 SDK")

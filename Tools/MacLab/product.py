@@ -310,7 +310,7 @@ def compile_engine(source: Path, dest: Path, simulator: bool, *, steam_usb=False
                     "-framework", "Security", "-lz", "-o", dest], check=True)
 
 
-def build(cache: Path, output: Path, simulator=False, *, steam_usb=False) -> None:
+def build(cache: Path, output: Path, simulator=False, *, steam_usb=False, native_only=False) -> None:
     source = output / "upstream"
     prepare.sources(cache, source, distribution=True)
     configure(source)
@@ -330,7 +330,7 @@ def build(cache: Path, output: Path, simulator=False, *, steam_usb=False) -> Non
             raise ValueError(f"Mac 正式版不应包含调试接口 {file.name}")
     shutil.copy(source / "NOTICE.md", resources / "NOTICE.md")
     resources.rename(out / "MacRuntime")
-    if not simulator:
+    if not simulator and not native_only:
         unpack_clr(cache / CLR_PACKAGE, out)
         mono_build.build(cache, out)
     validate(out)
@@ -343,7 +343,14 @@ if __name__ == "__main__":
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--mac-steam-usb", action="store_true")
+    parser.add_argument("--native-only", action="store_true",
+                        help="Rebuild adapters and engine for an existing package with matching Mono and CLR")
     args = parser.parse_args()
-    resolve(args.cache, args.offline)
+    if args.native_only:
+        if args.offline or not args.output or args.mac_steam_usb:
+            parser.error("--native-only requires --output and the normal online Steam runtime")
+        # prepare.sources fetches and verifies each native input on demand.
+    else:
+        resolve(args.cache, args.offline)
     if args.output:
-        build(args.cache, args.output.resolve(), steam_usb=args.mac_steam_usb)
+        build(args.cache, args.output.resolve(), steam_usb=args.mac_steam_usb, native_only=args.native_only)
