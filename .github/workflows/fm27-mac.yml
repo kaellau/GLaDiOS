@@ -1,6 +1,11 @@
 name: FM27 Mac Steam IPA
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [xcode-27, macos-26]
+        default: xcode-27
   push:
     branches: [fm27-mac]
     paths:
@@ -14,16 +19,16 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: fm27-${{ github.ref }}
+  group: fm27-${{ github.ref }}-${{ inputs.runner || 'macos-26' }}
   cancel-in-progress: true
 
 jobs:
   package:
     if: github.repository == 'kaellau/GLaDiOS'
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 120
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: ${{ inputs.runner == 'xcode-27' && '/Applications/Xcode_27.2.app/Contents/Developer' || '/Applications/Xcode.app/Contents/Developer' }}
       PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +42,7 @@ jobs:
           xcrun metal --version
           df -h .
       - name: Compile iOS launcher and Mac runtime
-        run: python3 -B Tools/Build/fm27_host.py
+        run: python3 -B Tools/Build/fm27_host.py ${{ inputs.runner != 'xcode-27' && '--xcode26' || '' }}
       - name: Verify package
         working-directory: outputs/fm27mac
         run: shasum -a 256 -c SHA256SUMS

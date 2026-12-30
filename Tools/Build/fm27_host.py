@@ -4,7 +4,9 @@
 import argparse
 import os
 from pathlib import Path
+import platform
 import runpy
+import subprocess
 import shutil
 import sys
 import tempfile
@@ -80,13 +82,22 @@ def build(work, ipa, info, cache):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ipa", type=Path, help="Local copy of the official v0.5.0 IPA")
+    parser.add_argument("--xcode26", action="store_true", help="Test with the older iOS 26 toolchain")
     args = parser.parse_args()
     dest = device.ROOT / "outputs" / TAG
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(dest)
     if engine_cache.runtime_key(device.ROOT) != engine_cache.RUNTIME_KEY:
         raise ValueError("Source does not match the pinned engine")
-    device.configure()
+    if args.xcode26:
+        if not __debug__ or platform.system() != "Darwin" or platform.machine() != "arm64":
+            raise ValueError("Requires native arm64 Python on macOS with assertions enabled")
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True)
+        if not sdk.startswith("26."):
+            raise ValueError("--xcode26 requires an iPhoneOS 26 SDK")
+        print("Experimental iOS 26 build", sdk.strip())
+    else:
+        device.configure()
     ipa, info = release(args.ipa, device.CACHE)
     with tempfile.TemporaryDirectory(prefix="gladios-fm27-") as tmp:
         result, checksum = build(Path(tmp).resolve(), ipa, info, device.CACHE)
