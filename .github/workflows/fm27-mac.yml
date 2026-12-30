@@ -7,7 +7,7 @@ on:
         options: [xcode-27, macos-26, macos-26-intel]
         default: xcode-27
   push:
-    branches: [fm27-mac]
+    branches: [fm27-mac, fm27-build]
     paths:
       - 'App/**'
       - 'Core/**'
@@ -31,7 +31,7 @@ jobs:
       DEVELOPER_DIR: ${{ inputs.runner == 'xcode-27' && '/Applications/Xcode_27.2.app/Contents/Developer' || '/Applications/Xcode.app/Contents/Developer' }}
       PYTHONUNBUFFERED: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Check the iOS SDK and Metal compiler
@@ -45,8 +45,10 @@ jobs:
         run: python3 -B Tools/Build/fm27_host.py ${{ inputs.runner != 'xcode-27' && '--xcode26' || '' }}
       - name: Verify package
         working-directory: outputs/fm27mac
-        run: shasum -a 256 -c SHA256SUMS
-      - uses: actions/upload-artifact@v4
+        run: |
+          shasum -a 256 -c SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v6
         with:
           name: GLaDiOS-FM27-Mac-${{ github.run_number }}
           path: |
