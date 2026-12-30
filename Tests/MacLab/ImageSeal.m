@@ -11,6 +11,7 @@ extern bool DeckMacCheckImage(const char *, FILE *);
 extern bool DeckMacImagesReady(void);
 
 extern CFDictionaryRef DeckMacInspectLibraries(const char *, CFArrayRef);
+extern NSArray *DeckFM27DuoPlan(NSString *, NSArray *, NSDictionary *);
 
 static NSDictionary *inspect(NSString *path, NSArray *requests) {
     return CFBridgingRelease(DeckMacInspectLibraries(path.fileSystemRepresentation, (__bridge CFArrayRef)requests));
@@ -57,6 +58,18 @@ static void testGraph(void) {
     assert(!inspect(fmMain, @[simulation]));
     NSArray *fmChoices = @[party, simulation];
     assert([inspect(fmMain, fmChoices)[@"libraries"] isEqual:fmChoices]);
+    NSString *assembly = [fmRoot stringByAppendingPathComponent:@"Frameworks/GameAssembly.dylib"];
+    NSArray *stock = @[assembly, simulation];
+    NSString *demo = [fmMain stringByAppendingString:@" Demo"];
+    NSArray *planned = DeckFM27DuoPlan(demo, stock, nil);
+    assert(planned.count == 3 && [planned containsObject:party]);
+    assert([DeckFM27DuoPlan(fmMain, stock, nil) isEqual:planned]);
+    assert([DeckFM27DuoPlan(program, stock, nil) isEqual:stock]);
+    assert([DeckFM27DuoPlan(demo, stock, @{}) isEqual:stock]);
+    assert([DeckFM27DuoPlan(demo, stock, @{party:@"verified"}) isEqual:planned]);
+    NSString *aliasSDK = [bundle stringByAppendingPathComponent:@"Frameworks/libsteam_api.dylib"];
+    assert(!symlink(party.fileSystemRepresentation, aliasSDK.fileSystemRepresentation));
+    assert([DeckFM27DuoPlan(demo, stock, nil) isEqual:planned]);
     NSString *helper = [bundle stringByAppendingPathComponent:@"MacOS/helper"];
     assert([fm copyItemAtPath:simulation toPath:helper error:nil]);
     NSArray *wrongCaller = @[party, helper];

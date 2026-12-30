@@ -31,6 +31,7 @@ static void observeExit(int code, void *context) {
 static char missingImport[97];
 static bool fm27;
 static char linkProgress[80];
+extern NSArray *DeckFM27DuoPlan(NSString *, NSArray *, NSDictionary *);
 
 // A generic status 9 could mean a fixup, TLS, page mapping or unwinding.
 // Only fixed labels may appear on the launch screen.
@@ -202,6 +203,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         hd_debugger_attached()) return 2;
     entered = YES;
     fm27 = program && (appID == 4530370 || appID == 4530410);
+    BOOL originalHost = fm27 && [NSBundle.mainBundle.infoDictionary[@"IDeckBuild"] isEqual:@"fm27duo"];
     hades = !program && appID == 1145350;
     NSString *root = [NSString stringWithUTF8String:directory];
     NSString *path = program ?: [root stringByAppendingPathComponent:relative];
@@ -221,6 +223,11 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         }
         // Preserve the exact request and order used by DeckMacInspectLibraries.
         // GuestLink discovers dependencies itself, including transitive ones.
+        if (originalHost) {
+            for (id file in supplemental) if (![file isKindOfClass:NSString.class]) return 7;
+            supplemental = DeckFM27DuoPlan(program, supplemental, hashes);
+            if (supplemental.count > GL_MAX_LIBRARIES) return 7;
+        }
         const char *paths[GL_MAX_LIBRARIES];
         size_t count = 0;
         for (NSString *file in supplemental) {
@@ -298,7 +305,11 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         if (missingImport[0]) return 8;
         const char *phase = ng_startup_step().step;
         if (phase && !strcmp(phase, "linking the app with system libraries")) {
-            if (fm27 && linkProgress[0]) strcpy(missingImport, linkProgress);
+            if (fm27 && linkProgress[0]) {
+                strcpy(missingImport, linkProgress);
+                // v0.5.0 only displays the library label for status 8.
+                if (originalHost) return 8;
+            }
             return 9;
         }
         if (phase && !strcmp(phase, "using GLaDiOS execution memory")) return 10;

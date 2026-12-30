@@ -12,6 +12,46 @@
 
 static const size_t limit = 512UL << 20;
 
+static bool sameImage(const char *path, const struct stat *opened);
+
+// The pinned iOS 27 host predates the FM-specific Swift plug-in list.
+// Inspection returns these files in the normal graph so that Swift still
+// checks each one against the Steam manifest. At launch take only files
+// from the verified graph, without rescanning the installation.
+NSArray *DeckFM27DuoPlan(NSString *program, NSArray *requested, NSDictionary *hashes) {
+    if (![program hasSuffix:@"/fm.app/Contents/MacOS/Football Manager 27 Demo"] &&
+        ![program hasSuffix:@"/fm.app/Contents/MacOS/Football Manager 27"]) return requested;
+    NSString *base = program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    NSString *plugin = [base stringByAppendingPathComponent:@"PlugIns/game_plugin.bundle/Contents"];
+    if (![requested containsObject:[plugin stringByAppendingPathComponent:@"MacOS/game_plugin"]] ||
+        ![requested containsObject:[base stringByAppendingPathComponent:@"Frameworks/GameAssembly.dylib"]])
+        return requested;
+    NSString *frameworks = [plugin stringByAppendingPathComponent:@"Frameworks"];
+    NSMutableArray *files = [requested mutableCopy];
+    for (NSString *file in @[
+        [base stringByAppendingPathComponent:@"PlugIns/GadsmeMacPlugin.bundle/Contents/MacOS/GadsmePlugin"],
+        [frameworks stringByAppendingPathComponent:@"PlayFabMultiplayerFramework_macOS.framework/Versions/A/PlayFabMultiplayerFramework_macOS"],
+        [frameworks stringByAppendingPathComponent:@"PlayFabPartyMac.framework/Versions/A/PlayFabPartyMac"],
+        [frameworks stringByAppendingPathComponent:@"libEOSSDK-Mac-Shipping.dylib"],
+        [frameworks stringByAppendingPathComponent:@"libsteam_api.dylib"]
+    ]) {
+        if ([files containsObject:file]) continue;
+        if (hashes) {
+            if (!hashes[file]) continue;
+        } else {
+            const char *path = file.fileSystemRepresentation;
+            struct stat entry;
+            GuestImage image = {0};
+            char error[128];
+            if (!path || lstat(path, &entry) || !sameImage(path, &entry) ||
+                !gi_load_library(path, &image, error, sizeof error)) continue;
+            gi_destroy(&image);
+        }
+        [files addObject:file];
+    }
+    return [files sortedArrayUsingSelector:@selector(compare:)];
+}
+
 static bool usable(const GuestImage *image, const GuestLinkSet *set, const char *file) {
     if (image->tls_initializer_count) return false;
     for (size_t i = 0; i < image->dylib_count; i++) {
@@ -40,6 +80,11 @@ CFDictionaryRef DeckMacInspectLibraries(const char *path, CFArrayRef requested) 
     if (requested) {
         NSArray *additional = (__bridge NSArray *)requested;
         if (![additional isKindOfClass:NSArray.class] || additional.count > GL_MAX_LIBRARIES) goto done;
+        if ([NSBundle.mainBundle.infoDictionary[@"IDeckBuild"] isEqual:@"fm27duo"]) {
+            for (id file in additional) if (![file isKindOfClass:NSString.class]) goto done;
+            additional = DeckFM27DuoPlan([NSString stringWithUTF8String:set->executable], additional, nil);
+            if (additional.count > GL_MAX_LIBRARIES) goto done;
+        }
         const char *paths[GL_MAX_LIBRARIES];
         size_t count = 0;
         for (NSString *file in additional) {
