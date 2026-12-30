@@ -62,6 +62,17 @@ def main():
                                   "-o", plugins / "libNeighbor.dylib"], cwd=source, check=True)
         subprocess.run(common + ["-dynamiclib", "player.c", plugins / "libNeighbor.dylib",
                                   "-o", plugins / "libFilters.dylib"], cwd=source, check=True)
+        fm = source / "graph/fm.app/Contents"
+        (fm / "MacOS").mkdir(parents=True)
+        subprocess.run(common + ["main.c", "-o", fm / "MacOS/Football Manager 27"], cwd=source, check=True)
+        private = fm / "PlugIns/game_plugin.bundle/Contents"
+        (private / "MacOS").mkdir(parents=True)
+        party = private / "Frameworks/PlayFabPartyMac.framework/Versions/A/PlayFabPartyMac"
+        party.parent.mkdir(parents=True)
+        subprocess.run(common + ["-dynamiclib", "support.c", "-install_name",
+                       "@rpath/PlayFabPartyMac.framework/PlayFabPartyMac", "-o", party], cwd=source, check=True)
+        subprocess.run(common + ["-bundle", "player.c", party, "-o", private / "MacOS/game_plugin"],
+                       cwd=source, check=True)
         execute("seal", "graph")
         print("PASS: supplemental Mach-O graph, transitive dependencies and out-of-bundle links")
 
