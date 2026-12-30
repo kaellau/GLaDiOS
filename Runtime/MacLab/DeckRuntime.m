@@ -29,6 +29,26 @@ static void observeExit(int code, void *context) {
 // One launch on the main thread. No guest path, user-provided log text,
 // arguments, framework path or credentials cross the diagnostic boundary.
 static char missingImport[97];
+static bool fm27;
+static char linkProgress[80];
+
+// A generic status 9 could mean a fixup, TLS, page mapping or unwinding.
+// Only fixed labels may appear on the launch screen.
+void DeckLinkProgress(const char *phase, const char *file) {
+    if (!fm27) return;
+    const char *leaf = file ? strrchr(file, '/') : NULL;
+    const char *const known[] = {"game_plugin", "UnityPlayer.dylib", "GameAssembly.dylib",
+        "libsteam_api.dylib", "libEOSSDK-Mac-Shipping.dylib", "PlayFabPartyMac",
+        "PlayFabMultiplayerFramework_macOS", "GadsmePlugin", "BacktraceMacUnity"};
+    if (leaf) for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+        if (!strcmp(leaf + 1, known[i])) {
+            snprintf(linkProgress, sizeof linkProgress, "%s / %s", phase, known[i]);
+            return;
+        }
+    }
+    snprintf(linkProgress, sizeof linkProgress, "%s", phase);
+}
+
 void DeckMacMissingImport(const char *name) {
     if (!name || missingImport[0]) return;
     if (!strncmp(name, "OBJC_CLASS_$_", 13)) name += 13;
@@ -181,6 +201,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         !(hd_protection(rw) & PROT_WRITE) || (hd_protection(rw) & PROT_EXEC) ||
         hd_debugger_attached()) return 2;
     entered = YES;
+    fm27 = program && (appID == 4530370 || appID == 4530410);
     hades = !program && appID == 1145350;
     NSString *root = [NSString stringWithUTF8String:directory];
     NSString *path = program ?: [root stringByAppendingPathComponent:relative];
@@ -276,7 +297,10 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     if (!ok && program) {
         if (missingImport[0]) return 8;
         const char *phase = ng_startup_step().step;
-        if (phase && !strcmp(phase, "linking the app with system libraries")) return 9;
+        if (phase && !strcmp(phase, "linking the app with system libraries")) {
+            if (fm27 && linkProgress[0]) strcpy(missingImport, linkProgress);
+            return 9;
+        }
         if (phase && !strcmp(phase, "using GLaDiOS execution memory")) return 10;
     }
     return ok ? 0 : 5;

@@ -50,7 +50,7 @@ def build(work, ipa, info, cache):
                               "--cache", cache.parent / "MacLab/archives",
                               "--output", work / "mac", "--native-only")
         host = device.compile_host(work, stock, engine, tools, bison, cache=cache,
-                                   rdr2=bool(pair), render_icons=False)
+                                   rdr2=bool(pair), reuse_release_assets=True)
         runtime.result()
 
     stage = work / "input"

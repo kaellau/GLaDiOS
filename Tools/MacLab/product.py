@@ -216,6 +216,19 @@ static void *hook(const char *name) {
     done = "    if(gsv_enabled() && !gsv_code_alias(guest.arena.executable,guest.arena.writable,guest.arena.size)) {"
     change(guest, done, """    DeckMacRuntimeIssue(3, (int32_t)cleared);
 """ + done)
+    # The original stage spans linking, TLS, page placement and unwind data.
+    # Report only the operation, never a path or guest diagnostic text.
+    for anchor, phase in (
+        ('if (!dlopen(support.fileSystemRepresentation,RTLD_NOW|RTLD_GLOBAL))', 'support'),
+        ('if (!gf_apply(&library->image,library->slide,resolve,&binder,&library_stats,error,sizeof error))', 'library'),
+        ('if (!gf_apply(&guest.image,guest.slide,resolve,&binder,&stats,error,sizeof error))', 'executable'),
+        ('if (!setup_tls(&guest.image,guest.slide,"the application"))', 'tls'),
+        ('size_t signed_pages_skipped=0, cleared=0;', 'pages'),
+        ('if (!ng_unwind_add(&guest.image, guest.slide))', 'unwind'),
+    ):
+        target = 'library->path' if phase == 'library' else 'NULL'
+        change(guest, anchor, 'DeckLinkProgress("' + phase + '", ' + target + ');\n    ' + anchor)
+    change(guest, '#include "NativeGuest.h"', '#include "NativeGuest.h"\nextern void DeckLinkProgress(const char *, const char *);')
     # Record a filtered diagnostic in the preprocessor already installed
     # by NativeGuest. Keep its existing allocation guard and recursion guard.
     allocation = '                    if (![error.name getCString:name maxLength:sizeof name encoding:NSUTF8StringEncoding])'
