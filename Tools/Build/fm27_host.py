@@ -76,7 +76,8 @@ def build(work, ipa, info, cache):
     revision = app / "ChineseEdition.txt"
     revision.write_text(revision.read_text().replace("Local revision gladios06 /", f"Local revision {TAG} /"))
     device.compile_chinese(app, work, TAG)
-    u.finish(stage, app, provider, kit, work, [str(device.ROOT)])
+    with zipfile.ZipFile(ipa) as template:
+        u.finish(stage, app, provider, kit, work, [str(device.ROOT)], template=template)
     result = work / f"GLaDiOS-1023-{TAG}.ipa"
     u.archive_stage(stage, app, provider, kit, result, fast=True)
     checksum = u.digest(result)

@@ -171,7 +171,20 @@ def check_requests(app,provider):
     for name in set(EXTENSIONS)-{TUNNEL}:
         require(signed(app/'PlugIns'/name)=={'get-task-allow':True},'Unexpected helper capabilities')
 
-def finish(stage,app,provider,kit,workspace,private_ids):
+def inherited_runner_paths(template,member,data):
+    """Re-signing can change a signature without changing public compiler paths."""
+    if template is None or member not in template.NameToInfo:
+        return False
+    original=template.read(member)
+    pos=data.find(b'/Users/runner')
+    while pos>=0:
+        end=data.find(b'\0',pos)
+        if end<0 or original[pos:end+1]!=data[pos:end+1]:
+            return False
+        pos=data.find(b'/Users/runner',end+1)
+    return True
+
+def finish(stage,app,provider,kit,workspace,private_ids,*,template=None):
     """Request only Personal Team features. Final device signing rebuilds all grants from profiles."""
     # The iv template predates the GLaDiOS driver patches, clean-room rewrites and optional tunnel credits.
     shutil.copyfile(NOTICES,app/'legal'/NOTICES.name)
@@ -205,7 +218,13 @@ def finish(stage,app,provider,kit,workspace,private_ids):
         else:
             require(obj.suffix not in ('.mobileprovision','.p12','.cer','.pem','.key','.pyc') and obj.name!='.DS_Store',
                     'Unexpected private artifact')
-        require(not any(v in data for v in needles),'Local identifiers in '+str(obj.relative_to(stage)))
+        member=obj.relative_to(stage).as_posix()
+        for v in needles:
+            if v in data:
+                # The stock LLVM, .NET and StikJIT builds also use GitHub's
+                # runner home. Match only strings from the same pinned file.
+                require(v==b'/Users/runner' and inherited_runner_paths(template,member,data),
+                        'Local identifiers in '+member)
     return app,provider,kit
 
 def build(src,dest,workspace,fast=False,assistant=False,kit_zip=False):
