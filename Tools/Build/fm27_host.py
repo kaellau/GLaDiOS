@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Rebuild the iOS host and Mac runtime, reusing v0.5.0's Windows payload."""
+"""Build the Mac runtime with a native iPhone Duo launcher (iOS 27 SDK)."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -9,6 +9,7 @@ import platform
 import runpy
 import subprocess
 import shutil
+import struct
 import sys
 import tempfile
 import zipfile
@@ -39,18 +40,43 @@ def release(ipa, cache):
     return ipa, info
 
 
-def build(work, ipa, info, cache):
+def check_duo_host(binary):
+    # Info.plist describes the template. iOS uses the main executable's
+    # actual linked SDK to decide whether to give Duo a compatibility window.
+    if struct.unpack_from("<II", binary) != (0xfeedfacf, 0x0100000c):
+        raise ValueError("Expected an arm64 host")
+    position = 32
+    for _ in range(struct.unpack_from("<I", binary, 16)[0]):
+        kind, size = struct.unpack_from("<II", binary, position)
+        if size < 8 or position + size > len(binary):
+            raise ValueError("Invalid Mach-O command")
+        if kind == 0x32 and size >= 24:  # LC_BUILD_VERSION
+            platform_id, _, sdk = struct.unpack_from("<III", binary, position + 8)
+            if platform_id == 2 and (sdk >> 16) >= 27:
+                print("Verified Duo launcher SDK", sdk >> 16, (sdk >> 8) & 255)
+                return
+        position += size
+    raise ValueError("Duo needs an iOS 27 or newer launcher")
+
+
+def compile_host(work, cache):
     stock, _, engine, tools, bison = fetch_inputs.resolve(cache)
     pair = rdr2_runtime.locked()
     rdr2_runtime.resolve(cache, False, pair)
+    return device.compile_host(work, stock, engine, tools, bison, cache=cache,
+                               rdr2=bool(pair), reuse_release_assets=True)
+
+
+def build(work, ipa, info, cache, *, keep_host):
+    tag = "fm27duo" if keep_host else TAG
     # The two builds use separate trees and caches. Start the host early so
     # an SDK incompatibility surfaces while the adapters are compiling.
     with ThreadPoolExecutor(max_workers=1) as pool:
         runtime = pool.submit(device.run, sys.executable, "-B", device.MAC_BUILD,
                               "--cache", cache.parent / "MacLab/archives",
                               "--output", work / "mac", "--native-only")
-        host = device.compile_host(work, stock, engine, tools, bison, cache=cache,
-                                   rdr2=bool(pair), reuse_release_assets=True)
+        if not keep_host:
+            host = compile_host(work, cache)
         runtime.result()
 
     stage = work / "input"
@@ -60,7 +86,8 @@ def build(work, ipa, info, cache):
     u.check_requests(app, provider)
     # This launcher uses the v0.5.0 asset catalog and the unchanged Mono and
     # CLR payload. Only the native ARM64 Mac adapters and engine are replaced.
-    device.replace_host(work, host, app)
+    if not keep_host:
+        device.replace_host(work, host, app)
     product = work / "mac/product"
     validate = runpy.run_path(str(device.MAC_BUILD.with_name("package_files.py")))["validate"]
     # Replace only the files on the Mac runtime allowlist in this temporary copy.
@@ -70,21 +97,23 @@ def build(work, ipa, info, cache):
             raise ValueError(f"Unexpected Mac runtime layout: {item}")
         shutil.copy(product / item, target)
 
-    info["IDeckBuild"] = TAG
-    info["ChineseEdition"] = info["ChineseEdition"].replace("1023-local-gladios06 ", f"1023-local-{TAG} ")
+    info["IDeckBuild"] = tag
+    info["ChineseEdition"] = info["ChineseEdition"].replace("1023-local-gladios06 ", f"1023-local-{tag} ")
     u.save(app / "Info.plist", info)
     revision = app / "ChineseEdition.txt"
-    revision.write_text(revision.read_text().replace("Local revision gladios06 /", f"Local revision {TAG} /"))
-    device.compile_chinese(app, work, TAG)
+    revision.write_text(revision.read_text().replace("Local revision gladios06 /", f"Local revision {tag} /"))
+    if not keep_host:
+        device.compile_chinese(app, work, tag)
     with zipfile.ZipFile(ipa) as template:
         u.finish(stage, app, provider, kit, work, [str(device.ROOT)], template=template)
-    result = work / f"GLaDiOS-1023-{TAG}.ipa"
+    result = work / f"GLaDiOS-1023-{tag}.ipa"
     u.archive_stage(stage, app, provider, kit, result, fast=True)
     checksum = u.digest(result)
     final, _, _ = u.inspect_universal(result, checksum)
-    if final["IDeckBuild"] != TAG:
+    if final["IDeckBuild"] != tag:
         raise ValueError("Unexpected build ID")
     with zipfile.ZipFile(result) as z:
+        check_duo_host(z.read("Payload/Madeira.app/Madeira"))
         app_version.check_package(z, u.EXTENSIONS, u.KIT, u.TUNNEL)
     return result, checksum
 
@@ -92,7 +121,7 @@ def build(work, ipa, info, cache):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ipa", type=Path, help="Local copy of the official v0.5.0 IPA")
-    parser.add_argument("--xcode26", action="store_true", help="Test with the older iOS 26 toolchain")
+    parser.add_argument("--xcode26", action="store_true", help="Rebuild the runtime only, keeping the pinned iOS 27 host")
     args = parser.parse_args()
     dest = device.ROOT / "outputs" / TAG
     if dest.exists() or dest.is_symlink():
@@ -105,12 +134,12 @@ def main():
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True)
         if not sdk.startswith("26."):
             raise ValueError("--xcode26 requires an iPhoneOS 26 SDK")
-        print("Experimental iOS 26 build", sdk.strip())
+        print("Using the original iOS 27 launcher with Mac runtime built with SDK", sdk.strip())
     else:
         device.configure()
     ipa, info = release(args.ipa, device.CACHE)
     with tempfile.TemporaryDirectory(prefix="gladios-fm27-") as tmp:
-        result, checksum = build(Path(tmp).resolve(), ipa, info, device.CACHE)
+        result, checksum = build(Path(tmp).resolve(), ipa, info, device.CACHE, keep_host=args.xcode26)
         dest.mkdir(parents=True)
         target = dest / result.name
         shutil.copyfile(result, target)
