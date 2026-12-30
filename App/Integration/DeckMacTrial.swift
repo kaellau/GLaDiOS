@@ -268,6 +268,22 @@ enum DeckMacTrial {
         /// binary in a plug-in bundle. Do not walk Resources or load arbitrary
         /// helpers from a nested folder. The caller only supplies base depot
         /// paths that have already passed DeckMacFiles validation.
+        // Football Manager 27 for Mac (Steam depots 4530373 and 4530413)
+        // uses a differently named bundle entry and private SDKs opened by
+        // the simulation plug-in. Keep these lookups inside its own bundle.
+        static let simulation = "PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin"
+        static let fmLibraries: Set<String> = {
+            let base = "PlugIns/game_plugin.bundle/Contents/Frameworks/"
+            var paths: Set<String> = [
+                "PlugIns/GadsmeMacPlugin.bundle/Contents/MacOS/GadsmePlugin",
+                base + "libsteam_api.dylib", base + "libEOSSDK-Mac-Shipping.dylib"
+            ]
+            for name in ["PlayFabPartyMac", "PlayFabMultiplayerFramework_macOS"] {
+                paths.insert(base + name + ".framework/Versions/A/" + name)
+            }
+            return paths
+        }()
+
         static func unityModule(_ path: String) -> Bool {
             guard path.hasPrefix("PlugIns/") else { return false }
             let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -292,6 +308,10 @@ enum DeckMacTrial {
                 names.formUnion(["Frameworks/libmonobdwgc-2.0.dylib", "Frameworks/libmono-native.dylib",
                                  "Frameworks/libMonoPosixHelper.dylib", "Frameworks/GameAssembly.dylib"])
                 names.formUnion(paths.filter(unityModule))
+                if prefix == "fm.app/Contents/", paths.contains(simulation),
+                   paths.contains("Frameworks/GameAssembly.dylib") {
+                    names.formUnion(fmLibraries)
+                }
             }
             if paths.contains(where: { $0.hasSuffix("_macos_arm64/libhostpolicy.dylib") }) {
                 let host = "_macos_arm64/libhostfxr.dylib"
@@ -455,7 +475,8 @@ enum DeckMacTrial {
             guard candidates.count <= 128 else { throw Failure.dependencies }
             let extras = try candidates.filter { path in
                 try Task.checkCancellation()
-                guard Self.unityModule(String(path.dropFirst(prefix.count))) else { return true }
+                let relative = String(path.dropFirst(prefix.count))
+                guard Self.unityModule(relative) || Self.fmLibraries.contains(relative) else { return true }
                 let file = root.appendingPathComponent(path)
                 guard DeckMacBundle.isRegularFile(file, under: root) else { throw Failure.installation }
                 return DeckMacBundle.isArmMacLibrary(file)
