@@ -42,7 +42,8 @@ jobs:
 
   swift-core:
     name: Swift Core Tests (macOS)
-    runs-on: macos-15
+    # The fork's Apple silicon jobs have been expiring in the queue.
+    runs-on: ${{ github.repository == 'kaellau/GLaDiOS' && 'macos-26-intel' || 'macos-15' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'Tools/Build'))
@@ -34,6 +35,21 @@ def text(payload):
 
 @unittest.skipUnless(os.name == 'posix', 'Apple build paths use POSIX separators')
 class UniversalPathTests(unittest.TestCase):
+    def test_only_runner_strings_from_the_same_verified_file_and_offset(self):
+        member = 'Payload/Madeira.app/arm64ec-windows/faultrep.dll'
+        known = b'head\0/Users/runner/work/llvm-mingw/source.c\0'
+        with zipfile.ZipFile(self.binary, 'w') as stock:
+            stock.writestr(member, known + b'old signature')
+        with zipfile.ZipFile(self.binary) as stock:
+            check = universal.inherited_runner_paths
+            self.assertTrue(check(stock, member, known + b'new signature'))
+            self.assertFalse(check(None, member, known))
+            self.assertFalse(check(stock, 'other.dll', known))
+            self.assertFalse(check(stock, member, b'x' + known))
+            self.assertFalse(check(stock, member, known + b'/Users/runner/work/new.c\0'))
+            self.assertFalse(check(stock, member, known.replace(b'source', b'secret')))
+            self.assertFalse(check(stock, member, known[:-1]))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

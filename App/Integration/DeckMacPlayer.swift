@@ -369,7 +369,11 @@ import os
                 } else if status == 0 {
                     library.restartNotice = LibraryModel.restartMessage
                 } else {
-                    if status == 8 || status == 11, let name = engine.missingInterface {
+                    if status == 9, let step = engine.missingInterface {
+                        LogStore.shared.log("[mac] FM27 link stage=\(step)")
+                        failed(deckText("FM27 启动在载入阶段中断（\(step)）。请记录此提示并完全退出 GLaDiOS。无需重新下载游戏。",
+                                        "FM27 stopped during Mac runtime setup (\(step)). Save this message and close GLaDiOS in the app switcher. No new download is needed."), on: progress)
+                    } else if status == 8 || status == 11, let name = engine.missingInterface {
                         LogStore.shared.log("[mac] missing system interface \(name)")
                         failed(DeckMacLaunch.missingInterface(name), on: progress)
                     } else {

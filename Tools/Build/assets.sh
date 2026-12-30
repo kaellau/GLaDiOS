@@ -12,9 +12,14 @@ document="$root/Assets/AppIcon.icon"
 ictool="${DEVELOPER_DIR:-$(xcode-select -p)}/../Applications/Icon Composer.app/Contents/Executables/ictool"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+design=(--design-generation 27)
+if [[ $(xcrun --sdk iphoneos --show-sdk-version) == 26.* ]]; then
+  # Icon Composer 26 has only one design generation.
+  design=()
+fi
 render_gladios_mark() {
   "$ictool" "$document" --export-image --output-file "$2" --platform iOS \
-    --rendition Default --width "$1" --height "$1" --scale 1 --design-generation 27
+    --rendition Default --width "$1" --height "$1" --scale 1 ${design[@]+"${design[@]}"}
 }
 xcrun --sdk macosx swiftc "$root/Assets/DeckIcon.swift" -o "$scratch/brand"
 "$scratch/brand" "$catalog" "$root/Docs/gladios.png"

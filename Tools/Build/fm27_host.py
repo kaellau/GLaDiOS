@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Rebuild the iOS host and Mac runtime, reusing v0.5.0's Windows payload."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import platform
@@ -42,9 +43,15 @@ def build(work, ipa, info, cache):
     stock, _, engine, tools, bison = fetch_inputs.resolve(cache)
     pair = rdr2_runtime.locked()
     rdr2_runtime.resolve(cache, False, pair)
-    device.run(sys.executable, "-B", device.MAC_BUILD, "--cache", cache.parent / "MacLab/archives",
-               "--output", work / "mac", "--native-only")
-    host = device.compile_host(work, stock, engine, tools, bison, cache=cache, rdr2=bool(pair), render_icons=False)
+    # The two builds use separate trees and caches. Start the host early so
+    # an SDK incompatibility surfaces while the adapters are compiling.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        runtime = pool.submit(device.run, sys.executable, "-B", device.MAC_BUILD,
+                              "--cache", cache.parent / "MacLab/archives",
+                              "--output", work / "mac", "--native-only")
+        host = device.compile_host(work, stock, engine, tools, bison, cache=cache,
+                                   rdr2=bool(pair), reuse_release_assets=True)
+        runtime.result()
 
     stage = work / "input"
     device.run("ditto", "-x", "-k", ipa, stage)
@@ -69,7 +76,8 @@ def build(work, ipa, info, cache):
     revision = app / "ChineseEdition.txt"
     revision.write_text(revision.read_text().replace("Local revision gladios06 /", f"Local revision {TAG} /"))
     device.compile_chinese(app, work, TAG)
-    u.finish(stage, app, provider, kit, work, [str(device.ROOT)])
+    with zipfile.ZipFile(ipa) as template:
+        u.finish(stage, app, provider, kit, work, [str(device.ROOT)], template=template)
     result = work / f"GLaDiOS-1023-{TAG}.ipa"
     u.archive_stage(stage, app, provider, kit, result, fast=True)
     checksum = u.digest(result)

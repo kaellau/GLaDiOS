@@ -27,7 +27,7 @@ def imports(tool, path):
     return symbols
 
 
-def build(native, tools, bison, out):
+def build(native, tools, bison, out, *, host_only=False):
     """Compile the six Windows audio modules, keeping all build tools local."""
     out.mkdir()
     wine = native / 'wine'
@@ -53,9 +53,14 @@ def build(native, tools, bison, out):
     host = wine / 'build-native'
     host.mkdir()
     options = ('--disable-tests', '--without-freetype', '--without-x', '--without-gnutls')
-    run(host, '../configure', *options)
+    # Wine otherwise tries to run a 32-bit compiler probe on Intel Macs.
+    host_flags = ('--enable-win64',) if os.uname().machine == 'x86_64' else ()
+    run(host, '../configure', *options, *host_flags)
     run(host, 'make', '-j8', 'tools/all', 'tools/widl/all', 'tools/winebuild/all',
         'tools/winegcc/all', 'tools/wrc/all', 'tools/wmc/all')
+
+    if host_only:
+        return  # The verified release already contains the Windows audio DLLs.
 
     def compile_pair(arch):
         print('编译 MMDevAPI', arch, flush=True)

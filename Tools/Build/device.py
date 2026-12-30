@@ -83,7 +83,7 @@ def compile_target(project, target, out):
     return out / PRODUCTS
 
 
-def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=False, ngx_probe=False, fx_probe=False, render_icons=True):
+def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=False, ngx_probe=False, fx_probe=False, reuse_release_assets=False):
     native = work / 'native'
     run('/usr/bin/tar', '-xJf', archive, '-C', work)
     run(sys.executable, '-B', TOOLS / 'restore.py', work / 'bcd-0.1.1023', native,
@@ -94,7 +94,7 @@ def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=F
     # Reuse the pinned Wine host tools and generated headers from the audio
     # build for the adapter registry queries in the iOS host.
     run('/usr/bin/tar', '-xJf', toolchain, '-C', work)
-    media_audio.build(native, work / fetch_inputs.MINGW_DIR / 'bin', bison, work / 'audio')
+    media_audio.build(native, work / fetch_inputs.MINGW_DIR / 'bin', bison, work / 'audio', host_only=reuse_release_assets)
     run('bash', TOOLS / 'kmt_native.sh', native)
     run('bash', TOOLS / 'wine_units.sh', native, 'loader')
     if rdr2:
@@ -113,8 +113,21 @@ def compile_host(work, archive, engine, toolchain, bison, *, cache=CACHE, rdr2=F
     app = native / 'app'
     run(sys.executable, '-B', native / 'tools/stikjit-interface-compat.py',
         app / 'Frameworks/StikJIT.xcframework')
-    if render_icons:
+    if not reuse_release_assets:
         run('bash', TOOLS / 'assets.sh', env=dict(os.environ, IDECK_WORK=str(work)))
+    if reuse_release_assets and subprocess.check_output(
+            ['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'], text=True).startswith('26.'):
+        # Scene accessories were introduced in SDK 27. The release still
+        # contains the Info.plist configuration for older external displays.
+        # Exclude only the new registration bridge in this temporary project.
+        output = app / 'Madeira/BCDTVOutput.swift'
+        main = app / 'Madeira/MadeiraApp.swift'
+        bridge = 'struct BCDTVAccessoryBridge: UIViewControllerRepresentable {'
+        use = '.background(BCDTVAccessoryBridge())'
+        if output.read_text().count(bridge) != 1 or main.read_text().count(use) != 1:
+            raise ValueError('Unexpected iOS 27 scene accessory source')
+        output.write_text(output.read_text().replace(bridge, '#if false\n' + bridge) + '\n#endif\n')
+        main.write_text(main.read_text().replace(use, ''))
     products = compile_target(app / 'Madeira.xcodeproj', 'Madeira', work)
     return products / 'Madeira.app/Madeira'
 
