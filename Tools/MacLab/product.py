@@ -100,6 +100,13 @@ static void *hook(const char *name) {
                   !strcmp(mode,"rbe") || !strcmp(mode,"reb")) && case_variant(""")
     change(guest, "    if (result && case_variant(path,found,sizeof found) && !(result=access(found,mode)))",
            "    if (result && (mode==F_OK || mode==R_OK) && case_variant(path,found,sizeof found) && !(result=access(found,mode)))")
+    # Use the same ENOENT/ENOTDIR retry sites as desktop case folding.
+    # No creation, write, permission failure or original success is redirected.
+    change(guest, '#include "GuestPaths.h"', '#include "GuestPaths.h"\n'
+           'extern bool DeckFM27Read(const char *, char *, size_t);')
+    for arg in ("path", "joined"):
+        lookup = f"gp_case_insensitive(NULL,{arg},found,size)"
+        change(guest, lookup, f"(DeckFM27Read({arg},found,size) || {lookup})")
     # Missing optional private libraries must not be mapped to the system
     # by their last component. Libraries present in the graph still use
     # the normal loader and the verified-file checks above.

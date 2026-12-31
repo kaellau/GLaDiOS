@@ -15,6 +15,63 @@
 #import "DeckLaunchEvent.h"
 
 #include "DeckModLog.inc"
+#include "DeckFM27Data.h"
+#include <stdatomic.h>
+
+static DeckFM27Data fmData;
+static char fmLog[PATH_MAX];
+
+// The stock launcher does not know the FM-specific asset paths. Append
+// only fixed checks to its existing log, never guest filenames or text.
+static void fmDataNote(const char *line) {
+    if (!fmLog[0]) return;
+    int saved = errno;
+    int fd = open(fmLog, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd >= 0) {
+        struct stat st;
+        if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1)
+            (void)write(fd, line, strlen(line));
+        close(fd);
+    }
+    errno = saved;
+}
+
+bool DeckFM27Read(const char *path, char *found, size_t size) {
+    if (!DeckFM27Lookup(&fmData, path, found, size)) return false;
+    static atomic_bool reported;
+    if (!atomic_exchange(&reported, true)) fmDataNote("[fm27] resolved simulation data fallback\n");
+    return true;
+}
+
+static int fmAsset(const char *file) {
+    char path[PATH_MAX];
+    struct stat st;
+    return DeckFM27Lookup(&fmData, file, path, sizeof path) &&
+           !stat(path, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && !access(path, R_OK);
+}
+
+static void prepareFMData(NSString *root, NSDictionary *hashes) {
+    NSString *plugin = [root stringByAppendingPathComponent:
+        @"fm.app/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin"];
+    if (!hashes[plugin]) return;
+    NSString *log = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/bcd-log.txt"];
+    if (![log getFileSystemRepresentation:fmLog maxLength:sizeof fmLog]) fmLog[0] = 0;
+    if (!DeckFM27DataRoot(&fmData, root.fileSystemRepresentation)) {
+        fmDataNote("[fm27] simulation resources unavailable\n");
+        return;
+    }
+    // Native Foundation and C++ reads may not use the imported C functions.
+    // Start in the plug-in's Resources folder for its relative paths.
+    int config = fmAsset("special folders.xml");
+    int active = config && !chdir(fmData.resources);
+    char summary[192];
+    snprintf(summary, sizeof summary,
+             "[fm27] resources=%d folders=%d simulation=%d skeletons=%d pack=%d locomotion=%d\n",
+             active, config, fmAsset("data/game_simulation/constants.fmf"),
+             fmAsset("data/sianim/animation/skeletons/config.xml"),
+             fmAsset("animations/pack.cat"), fmAsset("data/sianim/animations/locomotion.amd"));
+    fmDataNote(summary);
+}
 
 static NativeCodeMemory pool;
 static BOOL entered;
@@ -273,6 +330,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         if (sink) fclose(sink);
         return 3;
     }
+    if (fm27) prepareFMData(root, hashes);
     pool = (NativeCodeMemory){.executable = rx, .writable = rw, .size = length, .published = true};
     ng_set_profile_identifier(identifier);
     setenv("IDECK_MAC_DISPLAY", display, 1);

@@ -111,6 +111,10 @@ def build(work, ipa, info, cache, *, keep_host):
                "-Iruntime", "-I" + str(lab), "runtime/GuestMemory.c", "runtime/GuestImage.c",
                "runtime/GuestLink.c", lab / "DeckMacInspect.m", device.ROOT / "Tests/MacLab/ImageSeal.m",
                "-o", "seal", cwd=source)
+    device.run("xcrun", "--sdk", "macosx", "clang", "-Iruntime", "-I" + str(lab),
+               "runtime/GuestPaths.c", device.ROOT / "Tests/MacLab/FM27Data.c",
+               "-o", "fm-data", cwd=source)
+    device.run("./fm-data", cwd=source, timeout=30)
     check_fm27_graph(source)
     for mode in ("valid", "changed", "reporter", "reporter-changed"):
         device.run("./seal", mode, cwd=source, timeout=30)
