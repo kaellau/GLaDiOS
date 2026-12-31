@@ -50,6 +50,12 @@ static inline const char *DeckFM27Module(const char *path) {
     return NULL;
 }
 
+// One virtual monitor, independent of the folded/unfolded host window.
+#define FM27_WIDTH "1028"
+#define FM27_HEIGHT "720"
+#define FM27_DISPLAY FM27_WIDTH "x" FM27_HEIGHT
+enum { FM27_MAX_ARGS = 8 };
+
 // Unity consumes argv during initialization. A folder can only select the
 // previous rendering mode. Its contents are never read or executed.
 static inline size_t DeckFM27Options(const char **args, bool threaded, const char *log) {
@@ -57,5 +63,9 @@ static inline size_t DeckFM27Options(const char **args, bool threaded, const cha
     args[n++] = "-disable-gpu-skinning";
     if (!threaded) args[n++] = "-force-gfx-direct";
     if (log) { args[n++] = "-logFile"; args[n++] = log; }
+    args[n++] = "-screen-width";
+    args[n++] = FM27_WIDTH;
+    args[n++] = "-screen-height";
+    args[n++] = FM27_HEIGHT;
     return n;
 }

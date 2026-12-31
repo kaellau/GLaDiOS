@@ -293,6 +293,16 @@ const GuestLinkSet *DeckFM27Images(void) { return &carried; }""")
             raise ValueError("Mac window scene lookup changed")
         path.write_text(text.replace("UIApplication.sharedApplication.connectedScenes", "DeckPlayerScenes()"))
     change(kit / "AppKit.m", "UIWindowScene *scene = notedScene;", "UIWindowScene *scene = DeckPlayerScenes().firstObject;")
+    for name in ("DeckFM27Scene.inc", "DeckFM27Switch.h"):
+        shutil.copy(LAB / "Adapters" / name, kit)
+    change(kit / "AppKit.m", "@implementation NSApplication {",
+           '#include "DeckFM27Scene.inc"\n@implementation NSApplication {')
+    # Scene notifications belong to the window that launched FM27. Older
+    # hosts without a scene keep the original application-wide fallback.
+    observers = """        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ak_becameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ak_resignedActive:) name:UIApplicationWillResignActiveNotification object:nil];"""
+    change(kit / "AppKit.m", observers, "        if (!DeckFM27ObserveScene(self)) {\n" +
+           "\n".join("    " + line for line in observers.splitlines()) + "\n        }")
     shutil.copy(LAB / "Adapters/DeckHadesApp.h", kit)
     for path in (kit / "AppKit.m", kit / "Nibs.m"):
         change(path, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckHadesApp.h"')

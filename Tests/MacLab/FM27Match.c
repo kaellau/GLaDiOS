@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "DeckFM27Match.h"
+#include "Adapters/DeckFM27Switch.h"
 #include <assert.h>
 
 #define ROOT "/test/fm.app"
@@ -31,11 +32,32 @@ int main(void) {
     assert(!DeckFM27Alias(&set, "burst_generated", &idx));
     assert(!DeckFM27Module("/private/player info"));
     assert(!strcmp(DeckFM27Module(GADSME), "GadsmePlugin"));
-    const char *args[4];
-    assert(DeckFM27Options(args, false, "log") == 4);
-    assert(!strcmp(args[1], "-force-gfx-direct") && !strcmp(args[2], "-logFile") && !strcmp(args[3], "log"));
-    assert(DeckFM27Options(args, false, NULL) == 2);
-    assert(DeckFM27Options(args, true, "log") == 3 && !strcmp(args[1], "-logFile"));
-    assert(DeckFM27Options(args, true, NULL) == 1 && !strcmp(args[0], "-disable-gpu-skinning"));
+    const char *args[FM27_MAX_ARGS];
+    assert(!strcmp(FM27_DISPLAY, "1028x720"));
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        bool threaded = mode & 1, logging = mode & 2;
+        size_t n = DeckFM27Options(args, threaded, logging ? "log" : NULL);
+        assert(n == 5u + !threaded + (logging ? 2u : 0u));
+        assert(n <= FM27_MAX_ARGS && !strcmp(args[0], "-disable-gpu-skinning"));
+        if (!threaded) assert(!strcmp(args[1], "-force-gfx-direct"));
+        if (logging) assert(!strcmp(args[n-6], "-logFile") && !strcmp(args[n-5], "log"));
+        assert(!strcmp(args[n-4], "-screen-width") && !strcmp(args[n-3], "1028"));
+        assert(!strcmp(args[n-2], "-screen-height") && !strcmp(args[n-1], "720"));
+    }
+    DeckFM27Switch state = {0};
+    assert(!DeckFM27Transition(&state, FMActivated));
+    for (unsigned i = 0; i < 100; ++i) {
+        assert(DeckFM27Transition(&state, FMWillDeactivate) == FMResign);
+        assert(!DeckFM27Transition(&state, FMWillDeactivate));
+        assert(DeckFM27Transition(&state, FMEnteredBackground) == FMHide);
+        assert(!DeckFM27Transition(&state, FMEnteredBackground));
+        assert(DeckFM27Transition(&state, FMActivated) == (FMShow | FMResume));
+        assert(!DeckFM27Transition(&state, FMActivated));
+    }
+    assert(DeckFM27Transition(&state, FMWillDeactivate) == FMResign);
+    assert(DeckFM27Transition(&state, FMActivated) == FMResume);
+    assert(DeckFM27Transition(&state, FMEnteredBackground) == (FMResign | FMHide));
+    assert(DeckFM27Transition(&state, FMActivated) == (FMShow | FMResume));
+    puts("PASS: FM27 fixed 1028x720, repeated scene switches, cancelled and duplicate transitions");
     puts("PASS: FM27 direct and threaded launch modes, verified plug-in aliases and rejected paths");
 }

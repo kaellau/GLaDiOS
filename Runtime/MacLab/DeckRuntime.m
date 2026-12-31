@@ -173,7 +173,7 @@ static void fmPlayerOptions(void) {
     NSString *flag = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FM27 Threaded"];
     struct stat st;
     bool threaded = !lstat(flag.fileSystemRepresentation, &st) && S_ISDIR(st.st_mode);
-    const char *args[4];
+    const char *args[FM27_MAX_ARGS];
     size_t count = DeckFM27Options(args, threaded, fd >= 0 ? path : NULL);
     ng_set_arguments(args, count);
     fmDataNote(threaded ? "[fm27] renderer=default requested\n" : "[fm27] renderer=direct requested\n");
@@ -195,7 +195,7 @@ static int fmReadable(const char *path) {
 static void prepareFMData(NSString *root, NSDictionary *hashes, uint32_t appID) {
     fmHostLog = fmOpenLog(@"bcd-log.txt", false);
     fmReport = fmOpenLog(@"fm27-data.txt", true);
-    fmDataNote("[fm27] resource setup v18\n");
+    fmDataNote("[fm27] resource setup v19\n");
     DeckFM27Data candidate;
     char plugin[PATH_MAX];
     if (!DeckFM27DataRoot(&candidate, root.fileSystemRepresentation) ||
@@ -484,7 +484,11 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     if (fm27) prepareFMData(root, hashes, appID);
     pool = (NativeCodeMemory){.executable = rx, .writable = rw, .size = length, .published = true};
     ng_set_profile_identifier(identifier);
-    setenv("IDECK_MAC_DISPLAY", display, 1);
+    setenv("IDECK_MAC_DISPLAY", fm27 ? FM27_DISPLAY : display, 1);
+    if (fm27 && fmData.resources[0]) {
+        setenv("GLADIOS_FM27_RESUME", "1", 1);
+        fmDataNote("[fm27] fixed display " FM27_DISPLAY " scene resume enabled\n");
+    }
     setenv("TOLKARA_BACKING_SCALE", "1", 1);
     setenv("TOLKARA_ADAPTERS", DeckMacAdapters(bridge, appID), 1);
     setenv("TOLKARA_LOCAL_SHADERS_ONLY", "1", 1);
