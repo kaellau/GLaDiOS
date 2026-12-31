@@ -11,6 +11,7 @@
 
 - (void)deckPressNow {
     if (!_deckPressTimer) return;
+    _fmTouch = NO;
     [self deckClearPendingPress];
     // Pointer lock or a modal can take over during the hover interval.
     if (!_deckFinger || _pressedLeft || _pressedRight || ![self deckCanPoint] ||
@@ -26,15 +27,77 @@
         !AKMouseIsCaptured() && ![self usesRelativeMouse] && !DeckModalTouch(self.nsWindow);
 }
 
+- (void)fmStopScroll {
+    [_fmCoast invalidate];
+    _fmCoast = nil;
+    _fmScroll = (DeckFM27Scroll){0};
+    _fmTouch = NO;
+}
+
+- (void)fmFrame:(CADisplayLink *)link {
+    if (link != _fmCoast) return;
+    double delta = FMCoast(&_fmScroll, CACurrentMediaTime());
+    if (!delta || ![self deckCanPoint] || _pressedLeft || _pressedRight ||
+        self.window.windowScene.activationState != UISceneActivationStateForegroundActive ||
+        !CGPointEqualToPoint(_last, _deckPressAt)) {
+        [self fmStopScroll];
+        return;
+    }
+    [self touchScrollBy:CGPointMake(0, delta)];
+}
+
+// Keep the guest pointer over the list. Horizontal moves and a stationary
+// hold retain the normal mouse drag used to move players on the pitch.
+- (BOOL)fmHandleScroll:(UITouch *)touch {
+    if (!_fmTouch) return NO;
+    BOOL ended = touch.phase == UITouchPhaseEnded;
+    if (touch.phase == UITouchPhaseCancelled || ![self deckCanPoint] ||
+        !CGPointEqualToPoint(_last, _deckPressAt)) {
+        [self deckClearPendingPress];
+        [self fmStopScroll];
+        _deckFinger = nil;
+        return YES;
+    }
+    CGPoint p = [touch locationInView:self.window];
+    if (!_fmScroll.scrolling) {
+        double x = p.x - _fmStart.x, y = p.y - _fmStart.y;
+        if (!FMVertical(x, y)) {
+            if (!ended && fabs(x) < 7 && fabs(y) < 7) return YES;
+            _fmTouch = NO;
+            return NO;
+        }
+        [self deckClearPendingPress];
+        _fmScroll.scrolling = true;
+    }
+    if (p.y != _fmScroll.lastY) {
+        double delta = FMMove(&_fmScroll, p.y, touch.timestamp);
+        if (delta) [self touchScrollBy:CGPointMake(0, delta)];
+    }
+    if (ended) {
+        _deckFinger = nil;
+        _fmTouch = NO;
+        if (FMRelease(&_fmScroll, touch.timestamp)) {
+            _fmScroll.lastTime = CACurrentMediaTime();
+            _fmCoast = [CADisplayLink displayLinkWithTarget:self selector:@selector(fmFrame:)];
+            [_fmCoast addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+    }
+    return YES;
+}
+
 - (BOOL)deckSchedulePress:(UITouch *)touch {
     if (touch.type != UITouchTypeDirect || _deckFinger != touch || _deckControllerActive ||
         _pressedLeft || _pressedRight || ![self deckCanPoint]) return NO;
     Class<DeckSessionBridge> session = (Class)NSClassFromString(@"DeckMacSession");
-    if (![session respondsToSelector:@selector(separatesTouchHover)] || ![session separatesTouchHover]) return NO;
+    _fmTouch = getenv("GLADIOS_FM27_SCROLL") != NULL;
+    if (_fmTouch) {
+        _fmStart = [touch locationInView:self.window];
+        _fmScroll = (DeckFM27Scroll){.lastY = _fmStart.y, .lastTime = touch.timestamp};
+    } else if (![session respondsToSelector:@selector(separatesTouchHover)] || ![session separatesTouchHover]) return NO;
     [self deckClearPendingPress];
     _deckPressAt = _last;
     __weak typeof(self) weakSelf = self;
-    _deckPressTimer = [NSTimer timerWithTimeInterval:0.038 repeats:NO block:^(NSTimer *timer) {
+    _deckPressTimer = [NSTimer timerWithTimeInterval:(_fmTouch ? .205 : .038) repeats:NO block:^(NSTimer *timer) {
         __strong typeof(weakSelf) view = weakSelf;
         if (view && view->_deckPressTimer == timer) [view deckPressNow];
     }];
@@ -44,7 +107,7 @@
 
 - (void)deckControllerActive:(BOOL)active {
     _deckControllerActive = active;
-    if (active) [self deckClearPendingPress];
+    if (active) { [self fmStopScroll]; [self deckClearPendingPress]; }
     if (!active || !_deckFinger) return;
     // A finger may have begun a guest drag before the overlay was shown.
     // Release only its button, never an external mouse or a trigger.
@@ -54,6 +117,7 @@
 
 - (BOOL)deckConsumesContact:(NSSet<UITouch *> *)touches {
     UITouch *touch = touches.anyObject;
+    if (touch.phase == UITouchPhaseBegan && _fmCoast) [self fmStopScroll];
     if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil) return NO;
     if (_deckControllerActive) return YES;
     if (touch.phase == UITouchPhaseBegan) {
@@ -62,6 +126,7 @@
         return NO;
     }
     if (_deckFinger != touch) return YES;
+    if ([self fmHandleScroll:touch]) return YES;
     if (_deckPressTimer) {
         if (touch.phase == UITouchPhaseCancelled) {
             [self deckClearPendingPress];

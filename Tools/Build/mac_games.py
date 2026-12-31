@@ -836,6 +836,8 @@ def integrate_session_downloads(replace, read, owned):
 
 
 def integrate_pack_source(replace, owned, download):
+    import fm27_steam
+    fm27_steam.integrate(replace, owned)
     """Use Steam's active library and normal depot, manifest and chunk requests."""
     entry = '    func install(_ appID: Int, library: String? = nil) {'
     replace(owned, entry, '''    var deckMacOwner: String? {

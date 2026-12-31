@@ -195,7 +195,7 @@ static int fmReadable(const char *path) {
 static void prepareFMData(NSString *root, NSDictionary *hashes, uint32_t appID) {
     fmHostLog = fmOpenLog(@"bcd-log.txt", false);
     fmReport = fmOpenLog(@"fm27-data.txt", true);
-    fmDataNote("[fm27] resource setup v19\n");
+    fmDataNote("[fm27] resource setup v20\n");
     DeckFM27Data candidate;
     char plugin[PATH_MAX];
     if (!DeckFM27DataRoot(&candidate, root.fileSystemRepresentation) ||
@@ -487,6 +487,11 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
     setenv("IDECK_MAC_DISPLAY", fm27 ? FM27_DISPLAY : display, 1);
     if (fm27 && fmData.resources[0]) {
         setenv("GLADIOS_FM27_RESUME", "1", 1);
+        NSString *classic = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FM27 Classic Scroll"];
+        if (![NSFileManager.defaultManager fileExistsAtPath:classic]) {
+            setenv("GLADIOS_FM27_SCROLL", "1", 1);
+            fmDataNote("[fm27] direct touch momentum enabled\n");
+        }
         fmDataNote("[fm27] fixed display " FM27_DISPLAY " scene resume enabled\n");
     }
     setenv("TOLKARA_BACKING_SCALE", "1", 1);

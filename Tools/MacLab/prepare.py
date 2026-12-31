@@ -101,7 +101,9 @@ __attribute__((constructor)) static void deckMonitor(void) {
         NSNumber *tag = [nib number:@"NSTag" at:index];
         if (tag) ((NSControl *)view).tag = tag.integerValue;
     }""")
+    shutil.copy(LAB / "Adapters/DeckFM27Scroll.h", kit)
     main = kit / "AppKit.m"
+    change(main, "@implementation AKHostView {", '#include "DeckFM27Scroll.h"\n@implementation AKHostView {')
     change(main, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckViews.h"')
     change(main, '#import "TouchControls.h"', '#import "TouchControls.h"\n#import "DeckInput.h"')
     change(main, 'UIPointerInteractionDelegate, AKTouchControlsDelegate>',
@@ -112,6 +114,10 @@ __attribute__((constructor)) static void deckMonitor(void) {
     BOOL _deckControllerActive;
     __weak UITouch *_deckFinger;
     NSTimer *_deckPressTimer;
+    CADisplayLink *_fmCoast;
+    DeckFM27Scroll _fmScroll;
+    CGPoint _fmStart;
+    BOOL _fmTouch;
     CGPoint _deckPressAt;""")
     press = "    [self postMouse:r ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:r];"
     change(main, press, "    if (!r && [self deckSchedulePress:t.anyObject]) return;\n" + press)

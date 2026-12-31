@@ -2,6 +2,23 @@
 #include "DeckFM27Match.h"
 #include "Adapters/DeckFM27Switch.h"
 #include <assert.h>
+#include "Adapters/DeckFM27Scroll.h"
+
+static double glide(int hz) {
+    DeckFM27Scroll s = {0};
+    for (int i = 1; i <= hz / 5; i++)
+        assert(FMMove(&s, 700.0 * i / hz, (double)i / hz) > 0);
+    assert(FMRelease(&s, .2));
+    double distance = 0;
+    for (int i = 1; i < 5 * hz; i++) {
+        double d = FMCoast(&s, .2 + (double)i / hz);
+        if (!d) return distance;
+        assert(d > 0);
+        distance += d;
+    }
+    assert(0);
+    return 0;
+}
 
 #define ROOT "/test/fm.app"
 #define GAME ROOT "/Contents/MacOS/Football Manager 27"
@@ -10,6 +27,13 @@
 static GuestLinkSet set;
 
 int main(void) {
+    assert(!FMVertical(1, 5) && !FMVertical(25, 18) && FMVertical(1, -10));
+    assert(glide(60) > 8 && fabs(glide(60) - glide(120)) < .05);
+    DeckFM27Scroll scroll = {0};
+    assert(FMMove(&scroll, 32, .02) == 1);
+    assert(FMMove(&scroll, 0, .04) == -1 && scroll.speed < 0);
+    assert(!FMRelease(&scroll, .2) && !FMCoast(&scroll, 1.2));
+    puts("PASS: FM27 swipe classification, reversal, 60/120Hz momentum and stop");
     set.root = ROOT;
     set.executable = GAME " Demo";
     set.count = 2;
