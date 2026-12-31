@@ -19,20 +19,29 @@
 #include <stdatomic.h>
 
 static DeckFM27Data fmData;
-static char fmLog[PATH_MAX];
+static int fmReport = -1, fmHostLog = -1;
 
-// The stock launcher does not know the FM-specific asset paths. Append
-// only fixed checks to its existing log, never guest filenames or text.
-static void fmDataNote(const char *line) {
-    if (!fmLog[0]) return;
-    int saved = errno;
-    int fd = open(fmLog, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd >= 0) {
-        struct stat st;
-        if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1)
-            (void)write(fd, line, strlen(line));
+// The stock launcher can replace its own log. Keep a second, bounded
+// per-launch record of fixed asset checks, without paths or guest text.
+static int fmOpenLog(NSString *name, bool create) {
+    NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    const char *path = [docs stringByAppendingPathComponent:name].fileSystemRepresentation;
+    if (!path) return -1;
+    int fd = open(path, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK |
+                        (create ? O_CREAT : 0), 0600);
+    struct stat st;
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || (create && st.st_size > 65536)) {
         close(fd);
+        return -1;
     }
+    return fd;
+}
+
+static void fmDataNote(const char *line) {
+    int saved = errno;
+    if (fmReport >= 0) (void)write(fmReport, line, strlen(line));
+    if (fmHostLog >= 0) (void)write(fmHostLog, line, strlen(line));
     errno = saved;
 }
 
@@ -43,33 +52,72 @@ bool DeckFM27Read(const char *path, char *found, size_t size) {
     return true;
 }
 
-static int fmAsset(const char *file) {
-    char path[PATH_MAX];
+// Report the first success and first miss for a few fixed file classes.
+// Called only from the guest C API wrappers, not from the checks below.
+void DeckFM27Observed(const char *path, bool success) {
+    if (!fmData.resources[0] || !path || (!success && errno == EFAULT)) return;
+    const char *leaf = strrchr(path, '/');
+    leaf = leaf ? leaf + 1 : path;
+    static const char *const names[] = {
+        "special folders.xml", "constants.fmf", "skeletons", "skeleton.json",
+        "pack.cat", "locomotion.amd", "simatch.fmf", "sianim", "game_simulation"
+    };
+    static atomic_uint seen;
+    int saved = errno;
+    for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
+        if (strcasecmp(leaf, names[i])) continue;
+        unsigned bit = 1u << (2*i + success);
+        if (!(atomic_fetch_or(&seen, bit) & bit)) {
+            char line[96];
+            snprintf(line, sizeof line, "[fm27] guest %s %s %s\n", names[i],
+                     *path == '/' ? "absolute" : "relative", success ? "ok" : "miss");
+            fmDataNote(line);
+        }
+        break;
+    }
+    errno = saved;
+}
+
+static int fmReadable(const char *path) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
     struct stat st;
-    return DeckFM27Lookup(&fmData, file, path, sizeof path) &&
-           !stat(path, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && !access(path, R_OK);
+    char byte;
+    int ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && read(fd, &byte, 1) == 1;
+    close(fd);
+    return ok;
 }
 
 static void prepareFMData(NSString *root, NSDictionary *hashes) {
-    NSString *plugin = [root stringByAppendingPathComponent:
-        @"fm.app/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin"];
-    if (!hashes[plugin]) return;
-    NSString *log = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/bcd-log.txt"];
-    if (![log getFileSystemRepresentation:fmLog maxLength:sizeof fmLog]) fmLog[0] = 0;
-    if (!DeckFM27DataRoot(&fmData, root.fileSystemRepresentation)) {
+    fmHostLog = fmOpenLog(@"bcd-log.txt", false);
+    fmReport = fmOpenLog(@"fm27-data.txt", true);
+    fmDataNote("[fm27] resource setup v15\n");
+    DeckFM27Data candidate;
+    char plugin[PATH_MAX];
+    if (!DeckFM27DataRoot(&candidate, root.fileSystemRepresentation) ||
+        !DeckFM27PluginPath(&candidate, plugin)) {
         fmDataNote("[fm27] simulation resources unavailable\n");
         return;
     }
-    // Native Foundation and C++ reads may not use the imported C functions.
-    // Start in the plug-in's Resources folder for its relative paths.
-    int config = fmAsset("special folders.xml");
-    int active = config && !chdir(fmData.resources);
-    char summary[192];
+    NSString *key = [NSString stringWithUTF8String:plugin];
+    if (!key || !hashes[key]) {
+        fmDataNote("[fm27] simulation image absent from verified files\n");
+        return;
+    }
+    fmData = candidate;
+    char dir[PATH_MAX];
+    BOOL view = DeckFM27WorkingDirectory(&fmData, NSTemporaryDirectory().fileSystemRepresentation, dir)
+                && !chdir(dir);
+    BOOL active = view || !chdir(fmData.resources);
+    char summary[240];
     snprintf(summary, sizeof summary,
-             "[fm27] resources=%d folders=%d simulation=%d skeletons=%d pack=%d locomotion=%d\n",
-             active, config, fmAsset("data/game_simulation/constants.fmf"),
-             fmAsset("data/sianim/animation/skeletons/config.xml"),
-             fmAsset("animations/pack.cat"), fmAsset("data/sianim/animations/locomotion.amd"));
+             "[fm27] canonicalized=%d view=%d active=%d folders=%d simulation=%d skeletons=%d male=%d female=%d pack=%d locomotion=%d\n",
+             strcmp(root.fileSystemRepresentation, fmData.root) != 0, view, active,
+             fmReadable("special folders.xml"), fmReadable("data/game_simulation/constants.fmf"),
+             fmReadable("data/sianim/animation/skeletons/config.xml"),
+             fmReadable("data/sianim/skeletons/male/skeleton.json"),
+             fmReadable("data/sianim/skeletons/female/skeleton.json"),
+             fmReadable("animations/pack.cat"), fmReadable("data/sianim/animations/locomotion.amd"));
     fmDataNote(summary);
 }
 

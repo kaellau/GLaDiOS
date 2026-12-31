@@ -104,6 +104,18 @@ static void *hook(const char *name) {
     # No creation, write, permission failure or original success is redirected.
     change(guest, '#include "GuestPaths.h"', '#include "GuestPaths.h"\n'
            'extern bool DeckFM27Read(const char *, char *, size_t);')
+    for event, args, result in (("failure", "", "false"), ("success", ", long long size", "true")):
+        start = f"static void trace_{event}(const char *call, const char *path{args}) {{"
+        change(guest, start, start + "\n    extern void DeckFM27Observed(const char *, bool);"
+               f"\n    DeckFM27Observed(path, {result});")
+    # The original open wrappers log successes only with full tracing.
+    for api in ("open", "openat"):
+        miss = f'    if (fd<0) trace_failure("{api}",path);'
+        change(guest, miss, """    if (fd>=0 && !trace_guest && !(flags&O_CREAT)) {
+        extern void DeckFM27Observed(const char *, bool);
+        DeckFM27Observed(path, true);
+    }
+""" + miss)
     for arg in ("path", "joined"):
         lookup = f"gp_case_insensitive(NULL,{arg},found,size)"
         change(guest, lookup, f"(DeckFM27Read({arg},found,size) || {lookup})")

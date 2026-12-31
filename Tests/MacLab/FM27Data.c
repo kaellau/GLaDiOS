@@ -56,6 +56,34 @@ int main(void) {
         "data/../special folders.xml", "animations/absent", "fm.app/Contents/MacOS/other"};
     for (size_t i = 0; i < sizeof denied / sizeof *denied; i++)
         assert(!DeckFM27Lookup(&data, denied[i], actual, sizeof actual));
+    // The launcher may use a different root spelling from the image seal.
+    // Resolve only the root and verify the exact nested plug-in path.
+    fixture("fm.app/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin");
+    assert(realpath("fm.app/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin", expected));
+    assert(!symlink(".", "foundation-alias"));
+    DeckFM27Data alias;
+    assert(DeckFM27DataRoot(&alias, "foundation-alias"));
+    assert(DeckFM27PluginPath(&alias, actual) && !strcmp(actual, expected));
+    assert(!strcmp(alias.resources, data.resources));
+    fixture(FM27_RESOURCES "/shared/data/sianim/skeletons/male/skeleton.json");
+    fixture(FM27_RESOURCES "/shared/data/sianim/skeletons/female/skeleton.json");
+    assert(!symlink(data.root, FM27_RESOURCES "/shared/data/sicomps"));
+    assert(DeckFM27WorkingDirectory(&alias, data.root, full));
+    assert(!chdir(full));
+    assert(access("data/sicomps", F_OK) != 0);
+    const char *reads[] = {
+        "data/sianim/animation/skeletons/config.xml",
+        "data/sianim/skeletons/male/skeleton.json",
+        "data/sianim/skeletons/female/skeleton.json",
+        "animations/pack.cat", "data/sianim/animations/locomotion.amd",
+        "shared/data/sianim/animations/pack.cat", "data/database/db/2700/data.dat",
+        "data/game_simulation/constants.fmf", "special folders.xml"
+    };
+    for (size_t i = 0; i < sizeof reads / sizeof *reads; i++) {
+        FILE *f = fopen(reads[i], "rb");
+        assert(f && fgetc(f) == 't' && !fclose(f));
+    }
+    puts("PASS: FM27 canonical plugin key and direct reads from the session directory");
     assert(!chdir(data.resources));
     assert(!access("data/game_simulation/constants.fmf", R_OK));
     assert(DeckFM27Lookup(&data, "animations/pack.cat", actual, sizeof actual));

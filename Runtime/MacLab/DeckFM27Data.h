@@ -7,6 +7,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
 
 #define FM27_RESOURCES "fm.app/Contents/PlugIns/game_plugin.bundle/Contents/Resources"
 
@@ -103,4 +105,58 @@ static inline bool DeckFM27Lookup(const DeckFM27Data *data, const char *path, ch
         !strcasecmp(path, "editor.fmf"))
         return fm27Find(data, "shared/data/", path, out, size);
     return false;
+}
+
+// Steam hashes use the canonical POSIX root. A Foundation path on iOS
+// can omit /private and is not a suitable dictionary key.
+static inline bool DeckFM27PluginPath(const DeckFM27Data *data, char out[PATH_MAX]) {
+    if (!data->resources[0]) return false;
+    int n = snprintf(out, PATH_MAX, "%s/fm.app/Contents/PlugIns/game_plugin.bundle/Contents/MacOS/game_plugin",
+                     data->root);
+    return n > 0 && n < PATH_MAX;
+}
+
+// C++ streams and Foundation can bypass the guest's imported C functions.
+// Make both simulation and shared data visible to relative system calls in
+// a fresh session directory. Never place aliases inside the Steam install.
+static inline bool DeckFM27WorkingDirectory(const DeckFM27Data *data, const char *tmp,
+                                             char dir[PATH_MAX]) {
+    if (!data->resources[0] || !tmp || *tmp != '/') return false;
+    int n = snprintf(dir, PATH_MAX, "%s/FM27-XXXXXX", tmp);
+    if (n <= 0 || n >= PATH_MAX || !mkdtemp(dir)) return false;
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    bool ready = !mkdirat(fd, "data", 0700) && !mkdirat(fd, "data/sianim", 0700) &&
+                 !mkdirat(fd, "data/sianim/animation", 0700);
+    const char *const aliases[][2] = {
+        {"special folders.xml", "special folders.xml"},
+        {"data/game_simulation", "data/game_simulation"},
+        {"shared", "shared"},
+        {"data/sianim/animations", "shared/data/sianim/animations"},
+        {"data/sianim/skeletons", "shared/data/sianim/skeletons"},
+        {"data/sianim/animation/skeletons", "shared/data/sianim/skeletons"},
+        {"animations", "shared/data/sianim/animations"},
+        {"icudt65l.dat", "icudt65l.dat"},
+        {"game_simulation", "data/game_simulation"},
+        {"data/sianim/schemas", "shared/data/sianim/schemas"},
+        {"data/sianim/skeletons_dev_ui_data", "shared/data/sianim/skeletons_dev_ui_data"},
+        {"data/database", "shared/data/database"},
+        {"data/shared", "shared/data/shared"},
+        {"data/sicomps", "shared/data/sicomps"},
+        {"data/editor.fmf", "shared/data/editor.fmf"},
+        {"data/simatch.fmf", "shared/data/simatch.fmf"},
+        {"data/simatchshared.fmf", "shared/data/simatchshared.fmf"}
+    };
+    for (size_t i = 0; ready && i < sizeof aliases / sizeof *aliases; i++) {
+        char target[PATH_MAX];
+        if (!fm27Find(data, "", aliases[i][1], target, sizeof target)) {
+            // The basic bundle layout is required. Other files vary by depot.
+            if (!strcmp(aliases[i][0], "special folders.xml") || !strcmp(aliases[i][0], "data/game_simulation") ||
+                !strcmp(aliases[i][0], "shared")) ready = false;
+            continue;
+        }
+        if (symlinkat(target, fd, aliases[i][0])) ready = false;
+    }
+    close(fd);
+    return ready;
 }
