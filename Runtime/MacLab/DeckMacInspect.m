@@ -14,13 +14,38 @@ static const size_t limit = 512UL << 20;
 
 static bool sameImage(const char *path, const struct stat *opened);
 
+static bool fm27Program(NSString *program) {
+    return [program hasSuffix:@"/fm.app/Contents/MacOS/Football Manager 27 Demo"] ||
+           [program hasSuffix:@"/fm.app/Contents/MacOS/Football Manager 27"];
+}
+
+// Both inspection and launch must give GuestLink identical entry points.
+// An explicit dependency still pulls the reporter into the graph normally.
+static NSString *optionalReporter(NSString *program, NSArray *files) {
+    if (!fm27Program(program)) return nil;
+    NSString *contents = program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    NSString *reporter = [contents stringByAppendingPathComponent:
+        @"PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"];
+    return [files containsObject:reporter] ? reporter : nil;
+}
+
+static bool validLibrary(NSString *file) {
+    const char *path = file.fileSystemRepresentation;
+    struct stat entry;
+    GuestImage image = {0};
+    char error[128];
+    if (!path || lstat(path, &entry) || !sameImage(path, &entry) ||
+        !gi_load_library(path, &image, error, sizeof error)) return false;
+    gi_destroy(&image);
+    return true;
+}
+
 // The pinned iOS 27 host predates the FM-specific Swift plug-in list.
 // Inspection returns these files in the normal graph so that Swift still
 // checks each one against the Steam manifest. At launch take only files
 // from the verified graph, without rescanning the installation.
 NSArray *DeckFM27DuoPlan(NSString *program, NSArray *requested, NSDictionary *hashes) {
-    if (![program hasSuffix:@"/fm.app/Contents/MacOS/Football Manager 27 Demo"] &&
-        ![program hasSuffix:@"/fm.app/Contents/MacOS/Football Manager 27"]) return requested;
+    if (!fm27Program(program)) return requested;
     NSString *base = program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
     NSString *plugin = [base stringByAppendingPathComponent:@"PlugIns/game_plugin.bundle/Contents"];
     if (![requested containsObject:[plugin stringByAppendingPathComponent:@"MacOS/game_plugin"]] ||
@@ -36,17 +61,7 @@ NSArray *DeckFM27DuoPlan(NSString *program, NSArray *requested, NSDictionary *ha
         [frameworks stringByAppendingPathComponent:@"libsteam_api.dylib"]
     ]) {
         if ([files containsObject:file]) continue;
-        if (hashes) {
-            if (!hashes[file]) continue;
-        } else {
-            const char *path = file.fileSystemRepresentation;
-            struct stat entry;
-            GuestImage image = {0};
-            char error[128];
-            if (!path || lstat(path, &entry) || !sameImage(path, &entry) ||
-                !gi_load_library(path, &image, error, sizeof error)) continue;
-            gi_destroy(&image);
-        }
+        if (hashes ? !hashes[file] : !validLibrary(file)) continue;
         [files addObject:file];
     }
     return [files sortedArrayUsingSelector:@selector(compare:)];
@@ -73,6 +88,7 @@ CFDictionaryRef DeckMacInspectLibraries(const char *path, CFArrayRef requested) 
     GuestLinkSet *set = calloc(1, sizeof *set);
     char reason[256];
     NSDictionary *result = nil;
+    NSString *reporter = nil;
     NSMutableArray *libraries = [NSMutableArray array];
     if (!set || !gi_load(path, &main, reason, sizeof reason)) goto done;
     if (!gl_load(set, &main, path, reason, sizeof reason) || set->refused ||
@@ -80,15 +96,18 @@ CFDictionaryRef DeckMacInspectLibraries(const char *path, CFArrayRef requested) 
     if (requested) {
         NSArray *additional = (__bridge NSArray *)requested;
         if (![additional isKindOfClass:NSArray.class] || additional.count > GL_MAX_LIBRARIES) goto done;
+        NSString *program = [NSString stringWithUTF8String:set->executable];
         if ([NSBundle.mainBundle.infoDictionary[@"IDeckBuild"] isEqual:@"fm27duo"]) {
             for (id file in additional) if (![file isKindOfClass:NSString.class]) goto done;
-            additional = DeckFM27DuoPlan([NSString stringWithUTF8String:set->executable], additional, nil);
+            additional = DeckFM27DuoPlan(program, additional, nil);
             if (additional.count > GL_MAX_LIBRARIES) goto done;
         }
+        reporter = optionalReporter(program, additional);
         const char *paths[GL_MAX_LIBRARIES];
         size_t count = 0;
         for (NSString *file in additional) {
             if (![file isKindOfClass:NSString.class] || !file.isAbsolutePath) goto done;
+            if ([file isEqual:reporter]) continue;
             paths[count++] = file.fileSystemRepresentation;
         }
         if (count && (!gl_carry(set, NULL, paths, count, reason, sizeof reason) || set->refused)) goto done;
@@ -109,6 +128,13 @@ CFDictionaryRef DeckMacInspectLibraries(const char *path, CFArrayRef requested) 
         uint64_t length = gi_extent(&lib->image, NULL);
         if (!length || length > UINT64_MAX - bytes) goto done;
         bytes += length;
+    }
+    // The stock launcher checks every request against the Steam manifest.
+    // Keep a verification-only file in that list without charging its mapped
+    // size to the exact byte count passed to DeckUseHostPool.
+    if (reporter && ![libraries containsObject:reporter]) {
+        if (libraries.count >= GL_MAX_LIBRARIES || !validLibrary(reporter)) goto done;
+        [libraries addObject:reporter];
     }
     if (bytes) result = @{@"bytes": @(MIN(bytes, limit + 1)), @"libraries": libraries};
 done:
@@ -179,10 +205,8 @@ bool DeckMacCheckImage(const char *path, FILE *stream) {
 // its desktop exception handlers a prerequisite for entering the game.
 // GuestLink still discovers and binds any actual Mach-O dependencies.
 NSArray *DeckFM27Preloads(NSString *program, NSArray *files) {
-    NSString *contents = program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-    NSString *reporter = [contents stringByAppendingPathComponent:
-        @"PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"];
-    if (![files containsObject:reporter]) return files;
+    NSString *reporter = optionalReporter(program, files);
+    if (!reporter) return files;
     const char *path = reporter.fileSystemRepresentation;
     FILE *stream = path && digests[reporter] ? fopen(path, "rb") : NULL;
     if (!stream) return nil;

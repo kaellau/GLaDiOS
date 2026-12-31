@@ -94,10 +94,40 @@ static NSString *writeImage(NSString *path, NSString *text) {
     return value;
 }
 
+// Compare the launch-size graph with the stock launcher's full request.
+// The fixtures are ARM64 Mac images read as data, even on an Intel runner.
+static void testFM27Size(void) {
+    char resolved[PATH_MAX];
+    assert(realpath("fixture/fm.app/Contents", resolved));
+    NSString *base = @(resolved);
+    NSString *reporter = [base stringByAppendingPathComponent:
+        @"PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"];
+    NSString *engine = [base stringByAppendingPathComponent:@"Frameworks/GameAssembly.dylib"];
+    NSString *required = [base stringByAppendingPathComponent:@"PlugIns/Required.dylib"];
+    for (NSString *name in @[@"Football Manager 27 Demo", @"Football Manager 27", @"Other"]) {
+        NSString *program = [[base stringByAppendingPathComponent:@"MacOS"] stringByAppendingPathComponent:name];
+        NSDictionary *plain = inspect(program, @[]);
+        NSDictionary *launch = inspect(program, @[engine]);
+        NSDictionary *requested = inspect(program, @[reporter, engine]);
+        assert(plain && launch && requested);
+        assert([launch[@"bytes"] unsignedLongLongValue] > [plain[@"bytes"] unsignedLongLongValue]);
+        assert([requested[@"libraries"] count] == 2 && [requested[@"libraries"] containsObject:reporter]);
+        if ([name isEqual:@"Other"]) {
+            assert([requested[@"bytes"] unsignedLongLongValue] > [launch[@"bytes"] unsignedLongLongValue]);
+        } else {
+            assert([requested[@"bytes"] isEqual:launch[@"bytes"]]);
+            NSDictionary *linked = inspect(program, @[required]);
+            assert([linked[@"libraries"] count] == 2 && [linked[@"libraries"] containsObject:reporter]);
+            assert([linked isEqual:inspect(program, @[reporter, required])]);
+        }
+    }
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         assert(argc == 2);
         NSString *mode = @(argv[1]);
+        if ([mode isEqual:@"fm-size"]) { testFM27Size(); return 0; }
         if ([mode isEqual:@"graph"]) { testGraph(); return 0; }
         NSFileManager *fm = NSFileManager.defaultManager;
         NSString *root = [fm.currentDirectoryPath stringByAppendingPathComponent:mode];
@@ -122,10 +152,12 @@ int main(int argc, const char *argv[]) {
             fclose(stream);
             return 0;
         }
-        NSString *base = [@(actual) stringByAppendingPathComponent:@"Demo.app/Contents"];
-        NSString *main = [base stringByAppendingPathComponent:@"MacOS/Game"];
-        NSString *file = [base stringByAppendingPathComponent:@"Frameworks/Demo.dylib"];
         BOOL reporter = [mode hasPrefix:@"reporter"];
+        NSString *base = [@(actual) stringByAppendingPathComponent:
+            reporter ? @"fm.app/Contents" : @"Demo.app/Contents"];
+        NSString *main = [base stringByAppendingPathComponent:
+            reporter ? @"MacOS/Football Manager 27 Demo" : @"MacOS/Game"];
+        NSString *file = [base stringByAppendingPathComponent:@"Frameworks/Demo.dylib"];
         if (reporter) file = [base stringByAppendingPathComponent:
             @"PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"];
         NSString *info = [base stringByAppendingPathComponent:@"Info.plist"];

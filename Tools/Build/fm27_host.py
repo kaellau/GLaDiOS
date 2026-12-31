@@ -67,6 +67,31 @@ def compile_host(work, cache):
                                rdr2=bool(pair), reuse_release_assets=True)
 
 
+def check_fm27_graph(source):
+    # The stock host requests all Unity plug-ins. Exercise the inspector
+    # with both a supplemental and a transitively required reporter.
+    root = source / "fixture/fm.app/Contents"
+    reporter = root / "PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"
+    reporter.parent.mkdir(parents=True)
+    (root / "MacOS").mkdir()
+    (root / "Frameworks").mkdir()
+    clang = ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64"]
+    (source / "fixture.c").write_text("int main(void) { return 0; }")
+    demo = root / "MacOS/Football Manager 27 Demo"
+    device.run(*clang, "fixture.c", "-o", demo, cwd=source)
+    for name in ("Football Manager 27", "Other"):
+        shutil.copyfile(demo, demo.with_name(name))
+    (source / "report.c").write_text("int report(void) { return 1; }")
+    (source / "required.c").write_text("extern int report(void); int call(void) { return report(); }")
+    device.run(*clang, "-dynamiclib", "report.c", "-install_name",
+               "@loader_path/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity",
+               "-o", reporter, cwd=source)
+    shutil.copyfile(reporter, root / "Frameworks/GameAssembly.dylib")
+    device.run(*clang, "-dynamiclib", "required.c", reporter, "-o", root / "PlugIns/Required.dylib", cwd=source)
+    device.run("./seal", "fm-size", cwd=source, timeout=30)
+    print("Verified FM27 JIT size for optional and required reporter graphs")
+
+
 def build(work, ipa, info, cache, *, keep_host):
     tag = "fm27duo" if keep_host else TAG
     # The two builds use separate trees and caches. Start the host early so
@@ -86,6 +111,7 @@ def build(work, ipa, info, cache, *, keep_host):
                "-Iruntime", "-I" + str(lab), "runtime/GuestMemory.c", "runtime/GuestImage.c",
                "runtime/GuestLink.c", lab / "DeckMacInspect.m", device.ROOT / "Tests/MacLab/ImageSeal.m",
                "-o", "seal", cwd=source)
+    check_fm27_graph(source)
     for mode in ("valid", "changed", "reporter", "reporter-changed"):
         device.run("./seal", mode, cwd=source, timeout=30)
     print("Verified FM27 crash reporter preload and image integrity checks")

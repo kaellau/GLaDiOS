@@ -41,7 +41,7 @@ void DeckLinkProgress(const char *phase, const char *file) {
     const char *leaf = file ? strrchr(file, '/') : NULL;
     const char *const known[] = {"game_plugin", "UnityPlayer.dylib", "GameAssembly.dylib",
         "libsteam_api.dylib", "libEOSSDK-Mac-Shipping.dylib", "PlayFabPartyMac",
-        "PlayFabMultiplayerFramework_macOS", "GadsmePlugin", "BacktraceMacUnity"};
+        "PlayFabMultiplayerFramework_macOS", "GadsmePlugin", "BacktraceMacUnity", "lib_burst_generated.bundle"};
     if (leaf) for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
         if (!strcmp(leaf + 1, known[i])) {
             snprintf(linkProgress, sizeof linkProgress, "%s / %s", phase, known[i]);
