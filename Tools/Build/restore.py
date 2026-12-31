@@ -477,6 +477,10 @@ def main():
                                          _IDECK_FINAL_NATIVE=str(output)))
         # project.py normalizes brand references in the restored Swift sources.
         rdr2_runtime.install(native, env, runtime)
+        # The reviewed BCD adapter also touches SteamOwnedLibrary. Apply the
+        # launcher extension to the verified result, never to its preimage.
+        import fm27_steam
+        fm27_steam.install(app)
         subprocess.run(['bash',tools/'assets.sh','--catalog-only',app/'Assets.xcassets'],check=True)
         shutil.copytree(project/'Assets/AppIcon.icon',native/'app/AppIcon.icon')
         require(not output.exists() and not output.is_symlink(),'Destination appeared')

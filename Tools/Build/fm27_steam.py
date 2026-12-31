@@ -2,6 +2,22 @@
 """Extend the pinned Steam client for the verified FM27 Mac launch only."""
 
 
+def install(app):
+    sources = {}
+
+    def replace(name, before, after):
+        path = app / (name + ".swift")
+        if path not in sources:
+            sources[path] = path.read_text()
+        if sources[path].count(before) != 1:
+            raise ValueError("FM27 Steam integration: unexpected " + name + " source near " + before[:50])
+        sources[path] = sources[path].replace(before, after)
+
+    integrate(replace, "SteamOwnedLibrary")
+    for path, text in sources.items():
+        path.write_text(text)
+
+
 def integrate(replace, owned):
     proto = "SwiftSteam/Core/SteamProtocol"
     session = "SwiftSteam/Core/SteamSession"

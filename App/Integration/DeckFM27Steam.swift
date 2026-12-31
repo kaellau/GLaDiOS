@@ -18,6 +18,7 @@ import UIKit
     private var reconnecting = false
     private var since: TimeInterval?
     private var uploading = false
+    private var deferUntilNextLaunch = false
 
     private var key: String { "fm27.offline.\(account).\(app)" }
     private struct Interval: Codable {
@@ -128,7 +129,7 @@ import UIKit
     }
 
     private func flush() async {
-        guard connected, !uploading, !pending.isEmpty else { return }
+        guard connected, !uploading, !deferUntilNextLaunch, !pending.isEmpty else { return }
         uploading = true
         defer { uploading = false }
         let batch = Array(pending.prefix(64))
@@ -151,9 +152,13 @@ import UIKit
             let reply = try await session.callServiceMethodWithResult(method: .fmDisconnectedTime,
                                                                         body: request.data, timeout: 10)
             SteamLog.event("[fm27-steam] offline intervals=\(batch.count) result=\(reply.eresult)")
-            if reply.eresult != 1 { pending = batch + pending }
+            if reply.eresult != 1 {
+                pending = batch + pending
+                deferUntilNextLaunch = true
+            }
             UserDefaults.standard.removeObject(forKey: receipt)
         } catch {
+            deferUntilNextLaunch = true
             SteamLog.event("[fm27-steam] offline receipt unknown, not replaying automatically")
         }
     }
