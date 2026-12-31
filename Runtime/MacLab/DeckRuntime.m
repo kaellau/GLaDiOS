@@ -16,6 +16,7 @@
 
 #include "DeckModLog.inc"
 #include "DeckFM27Data.h"
+#include "DeckFM27Files.h"
 #include <stdatomic.h>
 #include <stdint.h>
 
@@ -125,10 +126,10 @@ static int fmReadable(const char *path) {
     return ok;
 }
 
-static void prepareFMData(NSString *root, NSDictionary *hashes) {
+static void prepareFMData(NSString *root, NSDictionary *hashes, uint32_t appID) {
     fmHostLog = fmOpenLog(@"bcd-log.txt", false);
     fmReport = fmOpenLog(@"fm27-data.txt", true);
-    fmDataNote("[fm27] resource setup v16\n");
+    fmDataNote("[fm27] resource setup v17\n");
     DeckFM27Data candidate;
     char plugin[PATH_MAX];
     if (!DeckFM27DataRoot(&candidate, root.fileSystemRepresentation) ||
@@ -142,6 +143,7 @@ static void prepareFMData(NSString *root, NSDictionary *hashes) {
         return;
     }
     fmData = candidate;
+    DeckFM27Files(NSHomeDirectory(), appID, fmDataNote);
     fmPlayerOptions();
     char dir[PATH_MAX];
     BOOL view = DeckFM27WorkingDirectory(&fmData, NSTemporaryDirectory().fileSystemRepresentation, dir)
@@ -418,7 +420,7 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
         if (sink) fclose(sink);
         return 3;
     }
-    if (fm27) prepareFMData(root, hashes);
+    if (fm27) prepareFMData(root, hashes, appID);
     pool = (NativeCodeMemory){.executable = rx, .writable = rw, .size = length, .published = true};
     ng_set_profile_identifier(identifier);
     setenv("IDECK_MAC_DISPLAY", display, 1);

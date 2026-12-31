@@ -115,6 +115,10 @@ def build(work, ipa, info, cache, *, keep_host):
                "runtime/GuestPaths.c", device.ROOT / "Tests/MacLab/FM27Data.c",
                "-o", "fm-data", cwd=source)
     device.run("./fm-data", cwd=source, timeout=30)
+    device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-framework", "Foundation",
+               "-I" + str(lab), device.ROOT / "Tests/MacLab/FM27Files.m",
+               "-o", "fm-files-test", cwd=source)
+    device.run("./fm-files-test", cwd=source, timeout=30)
     # Use the generated product adapter with a fake Metal device. No GPU
     # or game assets are needed on the Intel packaging runner.
     device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-I.", "-Itranslation/AKSupport",
