@@ -88,6 +88,14 @@ static void *hook(const char *name) {
         void *binding = DeckHadesImport(name);
         if (binding) return binding;
     }""")
+    # Scope name fallbacks to a verified FM27 session. Preserve handle
+    # construction and RTLD_FIRST in the upstream loader.
+    opened = "    if (gl_placed(set,caller?&caller->image:&guest.image,caller?caller->path:guest.path,path,&index)) {"
+    change(guest, opened, """    bool found = gl_placed(set,caller?&caller->image:&guest.image,caller?caller->path:guest.path,path,&index);
+    extern bool DeckFM27Open(const GuestLinkSet *, const char *, size_t *, bool);
+    if (DeckFM27Open(set, path, &index, found)) {""")
+    change(guest, '#include "DeckImageList.inc"', """#include "DeckImageList.inc"
+const GuestLinkSet *DeckFM27Images(void) { return &carried; }""")
     # Keep the original syscall first. A differently cased name is a
     # compatibility fallback for reads, never a second write target.
     for lookup in ("case_variant(path,found,sizeof found)", "case_variant_at(directory,path,found,sizeof found)"):
@@ -269,6 +277,12 @@ static void *hook(const char *name) {
     shutil.copy(LAB / "Adapters/DeckFrameClock.m", metal)
     change(metal / "Devices.m", "    AKInstallMetalPresentationDiagnostics(device);", "")
     kit = translation / "AppKit"
+    # Notify synchronously before runModal dispatches presentation to
+    # another thread. The notification carries no title or message.
+    entry = "- (NSInteger)runModal {"
+    change(kit / "Alerts.m", entry, entry + """
+    if ([self.messageText isEqualToString:@"Application Error"])
+        [NSNotificationCenter.defaultCenter postNotificationName:@"DeckGuestApplicationError" object:nil];""")
     # Keep alerts, desktop bounds and guest windows in the scene that
     # owns this launch, including when an external display is connected.
     shutil.copy(LAB / "Adapters/DeckLaunchScene.h", kit)

@@ -17,6 +17,8 @@
 #include "DeckModLog.inc"
 #include "DeckFM27Data.h"
 #include "DeckFM27Files.h"
+#include "DeckFM27Match.h"
+#include <execinfo.h>
 #include <stdatomic.h>
 #include <stdint.h>
 
@@ -67,7 +69,14 @@ void DeckFM27Observed(const char *path, bool success) {
         "match-crowd_assets_assets_data_match_crowd_fm27_runtime.bundle",
         "match-cutscenes_assets_all.bundle", "scenes_scenes_matchplayback.bundle",
         "gamemodules_assets_match.bundle", "shaders_assets_crowdcomputeshader.bundle",
-        "shaders_assets_animskinnedarrayed.bundle", "balls3d_assets_all.bundle"
+        "shaders_assets_animskinnedarrayed.bundle", "balls3d_assets_all.bundle",
+        "crowd.json", "shaders_assets_crowdpeopledirectinstanced.bundle",
+        "shaders_assets_crowdpeopleindirectinstanced.bundle",
+        "shaders_assets_crowdseatsdirectinstanced.bundle",
+        "shaders_assets_crowdseatsindirectinstanced.bundle",
+        "stadiumbuilder_assets_all.bundle", "art-stadiums-pitch_assets_all.bundle",
+        "stadiums-seats_assets_all.bundle", "art-props-stadiums_assets_common.bundle",
+        "art-environments-tiles_assets_stadiums.bundle", "shaders_assets_animskinnedhair.bundle"
     };
     _Static_assert(sizeof names / sizeof *names <= 32, "two bits per asset");
     static atomic_uint_fast64_t seen;
@@ -103,6 +112,57 @@ void DeckFM27MapFailure(int code) {
     if (fmData.resources[0] && atomic_fetch_add(&count, 1) < 4) fmEvent("mmap", code);
 }
 
+// Only the two known alternate plug-in names can change a failed lookup.
+// Report one open per mapped module, including an eventual alias hit.
+bool DeckFM27Open(const GuestLinkSet *set, const char *path, size_t *index, bool found) {
+    if (!fmData.resources[0]) return found;
+    int saved = errno;
+    bool alias = !found && DeckFM27Alias(set, path, index);
+    if ((found || alias) && *index && *index <= set->count && *index <= 64) {
+        static atomic_uint_fast64_t seen[2];
+        uint_fast64_t bit = UINT64_C(1) << (*index - 1);
+        if (!(atomic_fetch_or(&seen[alias], bit) & bit)) {
+            const char *label = DeckFM27Module(set->libraries[*index - 1].path);
+            if (label) {
+                char line[120];
+                snprintf(line, sizeof line, "[fm27] plugin %s %s\n", label, alias ? "alias" : "opened");
+                fmDataNote(line);
+            }
+        }
+    }
+    errno = saved;
+    return found || alias;
+}
+
+// This is the dialog's calling stack, not necessarily the original fault.
+// Only report known guest module names and relative code offsets. Do not
+// copy alert text, full paths, host addresses or register contents.
+extern const GuestLinkSet *DeckFM27Images(void);
+static void fmAlert(void) {
+    static atomic_bool recorded;
+    if (atomic_exchange(&recorded, true)) return;
+    int saved = errno;
+    fmEvent("application-alert-main-thread", NSThread.isMainThread);
+    const GuestLinkSet *set = DeckFM27Images();
+    void *frames[48];
+    int count = backtrace(frames, 48);
+    unsigned logged = 0;
+    for (int i = 0; i < count && logged < 16; ++i) {
+        uintptr_t address = (uintptr_t)frames[i];
+        const GuestLibrary *lib = gl_library_at(set, address);
+        const char *module = lib ? DeckFM27Module(lib->path) : NULL;
+        if (!module) continue;
+        uintptr_t base = lib->image.header_address + lib->slide;
+        if (address < base || address - base > UINT32_MAX) continue;
+        char line[128];
+        snprintf(line, sizeof line, "[fm27] alert caller %u %s +0x%x\n",
+                 logged++, module, (unsigned)(address - base));
+        fmDataNote(line);
+    }
+    if (!logged) fmDataNote("[fm27] alert caller unavailable\n");
+    errno = saved;
+}
+
 // Request CPU skinning for animated meshes. Keep the Unity player log local
 // and separate from the fixed labels in the host's diagnostic stream.
 static void fmPlayerOptions(void) {
@@ -110,10 +170,16 @@ static void fmPlayerOptions(void) {
     NSString *pattern = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FM27-Player-XXXXXX.log"];
     int fd = [pattern getFileSystemRepresentation:path maxLength:sizeof path] ? mkstemps(path, 4) : -1;
     if (fd >= 0) close(fd);
-    const char *arguments[] = {"-disable-gpu-skinning", "-logFile", path};
-    ng_set_arguments(arguments, fd >= 0 ? 3 : 1);
-    fmDataNote(fd >= 0 ? "[fm27] requested CPU skinning and player log\n" :
-                           "[fm27] requested CPU skinning, player log unavailable\n");
+    NSString *flag = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FM27 Threaded"];
+    struct stat st;
+    bool threaded = !lstat(flag.fileSystemRepresentation, &st) && S_ISDIR(st.st_mode);
+    const char *args[4];
+    size_t count = DeckFM27Options(args, threaded, fd >= 0 ? path : NULL);
+    ng_set_arguments(args, count);
+    fmDataNote(threaded ? "[fm27] renderer=default requested\n" : "[fm27] renderer=direct requested\n");
+    if (fd < 0) fmDataNote("[fm27] player log unavailable\n");
+    [NSNotificationCenter.defaultCenter addObserverForName:@"DeckGuestApplicationError"
+        object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; fmAlert(); }];
 }
 
 static int fmReadable(const char *path) {
@@ -129,7 +195,7 @@ static int fmReadable(const char *path) {
 static void prepareFMData(NSString *root, NSDictionary *hashes, uint32_t appID) {
     fmHostLog = fmOpenLog(@"bcd-log.txt", false);
     fmReport = fmOpenLog(@"fm27-data.txt", true);
-    fmDataNote("[fm27] resource setup v17\n");
+    fmDataNote("[fm27] resource setup v18\n");
     DeckFM27Data candidate;
     char plugin[PATH_MAX];
     if (!DeckFM27DataRoot(&candidate, root.fileSystemRepresentation) ||
@@ -184,15 +250,10 @@ extern NSArray *DeckFM27DuoPlan(NSString *, NSArray *, NSDictionary *);
 // Only fixed labels may appear on the launch screen.
 void DeckLinkProgress(const char *phase, const char *file) {
     if (!fm27) return;
-    const char *leaf = file ? strrchr(file, '/') : NULL;
-    const char *const known[] = {"game_plugin", "UnityPlayer.dylib", "GameAssembly.dylib",
-        "libsteam_api.dylib", "libEOSSDK-Mac-Shipping.dylib", "PlayFabPartyMac",
-        "PlayFabMultiplayerFramework_macOS", "GadsmePlugin", "BacktraceMacUnity", "lib_burst_generated.bundle"};
-    if (leaf) for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
-        if (!strcmp(leaf + 1, known[i])) {
-            snprintf(linkProgress, sizeof linkProgress, "%s / %s", phase, known[i]);
-            return;
-        }
+    const char *module = DeckFM27Module(file);
+    if (module) {
+        snprintf(linkProgress, sizeof linkProgress, "%s / %s", phase, module);
+        return;
     }
     snprintf(linkProgress, sizeof linkProgress, "%s", phase);
 }
