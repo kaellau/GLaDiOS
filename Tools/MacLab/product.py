@@ -213,6 +213,8 @@ static void *hook(const char *name) {
     change(guest, start_failure, start_failure + """
         if ([native_profile_identifier isEqualToString:@"steam-macos"]) {
             extern void DeckMacRuntimeIssue(int32_t, int32_t);
+            extern void DeckFM27MapFailure(int);
+            DeckFM27MapFailure(code);
             static atomic_bool reported, reserved;
             if ((prot & PROT_EXEC) && (code == EACCES || code == EPERM) &&
                 !atomic_exchange(&reported, true)) DeckMacRuntimeIssue(2, code);

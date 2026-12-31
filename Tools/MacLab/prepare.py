@@ -341,10 +341,24 @@ extern void DeckInstallDepthFormats(void);
 extern void DeckTrackDepthTexture(id<MTLTexture> texture);""")
     change(storage, "        replace(device,@selector(newHeapWithDescriptor:),",
            "        DeckInstallDepthFormats();\n        replace(device,@selector(newHeapWithDescriptor:),")
-    for owner in ("heap", "device"):
-        create = f"{owner}Texture({owner},selector,sharedTexture(descriptor));"
-        change(storage, "    return " + create, "    id texture = " + create +
-               "\n    DeckTrackDepthTexture(texture);\n    return texture;")
+    # Backport the sizing and placement fixes from GeekerwanLab/GLaDiOS #318.
+    shutil.copy(LAB / "Adapters/DeckHeapStorage.inc", metal)
+    sizing = "void AKInstallManagedStorage(Class device) {"
+    change(storage, sizing, '#include "DeckHeapStorage.inc"\n' + sizing)
+    change(storage, "        DeckInstallDepthFormats();",
+           "        DeckInstallDepthFormats();\n        DeckInstallHeapSizing(device);")
+    # Sizing and allocation must use identical storage modes for both kinds of heap.
+    shutil.copy(LAB / "Adapters/DeckHeapResources.inc", metal)
+    change(storage, "deviceHeap, deviceTexture, heapTexture;", "deviceHeap, deviceTexture;")
+    change(storage, "deviceBuffer, heapBuffer;", "deviceBuffer;")
+    change(storage, code[code.index("static id createHeapBuffer("):code.index("static id createDeviceHeap(")],
+           '#include "DeckHeapResources.inc"\n')
+    create_heap = code.index("static id createDeviceHeap(")
+    change(storage, code[code.index("    static dispatch_once_t once;", create_heap):code.index("    return heap;", create_heap)],
+           "    if (heap) deckTrackHeapResources(object_getClass(heap));\n")
+    create = "deviceTexture(device,selector,sharedTexture(descriptor));"
+    change(storage, "    return " + create, "    id texture = " + create +
+           "\n    DeckTrackDepthTexture(texture);\n    return texture;")
     shutil.copy(LAB / "Adapters/DeckReadback.inc", metal)
     encoder = "static void hookBlitEncoderClass(Class cls) {"
     change(metal / "BCTextures.m", encoder, '#include "DeckReadback.inc"\n' + encoder +

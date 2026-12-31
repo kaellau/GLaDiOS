@@ -157,6 +157,20 @@ static inline bool DeckFM27WorkingDirectory(const DeckFM27Data *data, const char
         }
         if (symlinkat(target, fd, aliases[i][0])) ready = false;
     }
+    // Unity's match bundles live outside the simulation plug-in. Expose
+    // their existing directory to relative reads without replacing data/.
+    if (ready) {
+        char path[PATH_MAX], target[PATH_MAX];
+        struct stat st;
+        n = snprintf(path, sizeof path, "%s/fm.app/Contents/Resources/Data/StreamingAssets", data->root);
+        if (n > 0 && n < PATH_MAX && realpath(path, target) && !strcmp(path, target) &&
+            !lstat(target, &st) && S_ISDIR(st.st_mode)) {
+            (void)symlinkat(target, fd, "StreamingAssets");
+            (void)symlinkat(target, fd, "data/StreamingAssets");
+            // On case-insensitive volumes data/ already handles Data/.
+            if (!mkdirat(fd, "Data", 0700)) (void)symlinkat(target, fd, "Data/StreamingAssets");
+        }
+    }
     close(fd);
     return ready;
 }

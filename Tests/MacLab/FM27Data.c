@@ -68,10 +68,16 @@ int main(void) {
     fixture(FM27_RESOURCES "/shared/data/sianim/skeletons/male/skeleton.json");
     fixture(FM27_RESOURCES "/shared/data/sianim/skeletons/female/skeleton.json");
     assert(!symlink(data.root, FM27_RESOURCES "/shared/data/sicomps"));
+    fixture(FM27_RESOURCES "/shared/data/simatchshared.fmf");
+    fixture("fm.app/Contents/Resources/Data/StreamingAssets/aa/StandaloneOSX/match-scene_assets_all.bundle");
     assert(DeckFM27WorkingDirectory(&alias, data.root, full));
     assert(!chdir(full));
     assert(access("data/sicomps", F_OK) != 0);
     const char *reads[] = {
+        "data/simatch.fmf", "data/simatchshared.fmf",
+        "StreamingAssets/aa/StandaloneOSX/match-scene_assets_all.bundle",
+        "Data/StreamingAssets/aa/StandaloneOSX/match-scene_assets_all.bundle",
+        "data/StreamingAssets/aa/StandaloneOSX/match-scene_assets_all.bundle",
         "data/sianim/animation/skeletons/config.xml",
         "data/sianim/skeletons/male/skeleton.json",
         "data/sianim/skeletons/female/skeleton.json",
@@ -87,5 +93,12 @@ int main(void) {
     assert(!chdir(data.resources));
     assert(!access("data/game_simulation/constants.fmf", R_OK));
     assert(DeckFM27Lookup(&data, "animations/pack.cat", actual, sizeof actual));
+    assert(!chdir(data.root));
+    assert(!rename("fm.app/Contents/Resources/Data/StreamingAssets", "real-streaming"));
+    assert(!symlink(data.root, "fm.app/Contents/Resources/Data/StreamingAssets"));
+    assert(DeckFM27WorkingDirectory(&alias, data.root, full) && !chdir(full));
+    assert(access("StreamingAssets", F_OK) && access("Data/StreamingAssets", F_OK));
+    assert(!access("data/simatchshared.fmf", R_OK));
+    puts("PASS: FM27 match bundles and rejection of redirected StreamingAssets");
     puts("PASS: FM27 simulation data, skeletons, animation catalogue and locomotion lookups");
 }

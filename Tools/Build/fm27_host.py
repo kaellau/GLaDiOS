@@ -115,6 +115,13 @@ def build(work, ipa, info, cache, *, keep_host):
                "runtime/GuestPaths.c", device.ROOT / "Tests/MacLab/FM27Data.c",
                "-o", "fm-data", cwd=source)
     device.run("./fm-data", cwd=source, timeout=30)
+    # Use the generated product adapter with a fake Metal device. No GPU
+    # or game assets are needed on the Intel packaging runner.
+    device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-I.", "-Itranslation/AKSupport",
+               "-framework", "Foundation", "-framework", "Metal", "translation/Metal/ManagedStorage.m",
+               device.ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing", cwd=source)
+    for order in ([], ["placement-first"]):
+        device.run("./heap-sizing", "--metal-managed-storage", *order, cwd=source, timeout=30)
     check_fm27_graph(source)
     for mode in ("valid", "changed", "reporter", "reporter-changed"):
         device.run("./seal", mode, cwd=source, timeout=30)

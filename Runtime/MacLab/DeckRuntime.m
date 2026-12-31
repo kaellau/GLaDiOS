@@ -17,6 +17,7 @@
 #include "DeckModLog.inc"
 #include "DeckFM27Data.h"
 #include <stdatomic.h>
+#include <stdint.h>
 
 static DeckFM27Data fmData;
 static int fmReport = -1, fmHostLog = -1;
@@ -60,22 +61,58 @@ void DeckFM27Observed(const char *path, bool success) {
     leaf = leaf ? leaf + 1 : path;
     static const char *const names[] = {
         "special folders.xml", "constants.fmf", "skeletons", "skeleton.json",
-        "pack.cat", "locomotion.amd", "simatch.fmf", "sianim", "game_simulation"
+        "pack.cat", "locomotion.amd", "simatch.fmf", "sianim", "game_simulation",
+        "simatchshared.fmf", "match-assets_assets_all.bundle", "match-scene_assets_all.bundle",
+        "match-crowd_assets_assets_data_match_crowd_fm27_runtime.bundle",
+        "match-cutscenes_assets_all.bundle", "scenes_scenes_matchplayback.bundle",
+        "gamemodules_assets_match.bundle", "shaders_assets_crowdcomputeshader.bundle",
+        "shaders_assets_animskinnedarrayed.bundle", "balls3d_assets_all.bundle"
     };
-    static atomic_uint seen;
+    _Static_assert(sizeof names / sizeof *names <= 32, "two bits per asset");
+    static atomic_uint_fast64_t seen;
     int saved = errno;
     for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
         if (strcasecmp(leaf, names[i])) continue;
-        unsigned bit = 1u << (2*i + success);
+        uint_fast64_t bit = UINT64_C(1) << (2*i + success);
         if (!(atomic_fetch_or(&seen, bit) & bit)) {
-            char line[96];
-            snprintf(line, sizeof line, "[fm27] guest %s %s %s\n", names[i],
-                     *path == '/' ? "absolute" : "relative", success ? "ok" : "miss");
+            char line[180];
+            snprintf(line, sizeof line, "[fm27] guest %s %s %s errno=%d availableMiB=%zu\n", names[i],
+                     *path == '/' ? "absolute" : "relative", success ? "ok" : "miss",
+                     success ? 0 : saved, nc_available_memory() >> 20);
             fmDataNote(line);
         }
         break;
     }
     errno = saved;
+}
+
+// Preserve the guest result and record only a few fixed, numeric events.
+static void fmEvent(const char *event, int code) {
+    if (!fmData.resources[0]) return;
+    int saved = errno;
+    char line[128];
+    snprintf(line, sizeof line, "[fm27] %s code=%d availableMiB=%zu\n",
+             event, code, nc_available_memory() >> 20);
+    fmDataNote(line);
+    errno = saved;
+}
+
+void DeckFM27MapFailure(int code) {
+    static atomic_uint count;
+    if (fmData.resources[0] && atomic_fetch_add(&count, 1) < 4) fmEvent("mmap", code);
+}
+
+// Request CPU skinning for animated meshes. Keep the Unity player log local
+// and separate from the fixed labels in the host's diagnostic stream.
+static void fmPlayerOptions(void) {
+    char path[PATH_MAX];
+    NSString *pattern = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/FM27-Player-XXXXXX.log"];
+    int fd = [pattern getFileSystemRepresentation:path maxLength:sizeof path] ? mkstemps(path, 4) : -1;
+    if (fd >= 0) close(fd);
+    const char *arguments[] = {"-disable-gpu-skinning", "-logFile", path};
+    ng_set_arguments(arguments, fd >= 0 ? 3 : 1);
+    fmDataNote(fd >= 0 ? "[fm27] requested CPU skinning and player log\n" :
+                           "[fm27] requested CPU skinning, player log unavailable\n");
 }
 
 static int fmReadable(const char *path) {
@@ -91,7 +128,7 @@ static int fmReadable(const char *path) {
 static void prepareFMData(NSString *root, NSDictionary *hashes) {
     fmHostLog = fmOpenLog(@"bcd-log.txt", false);
     fmReport = fmOpenLog(@"fm27-data.txt", true);
-    fmDataNote("[fm27] resource setup v15\n");
+    fmDataNote("[fm27] resource setup v16\n");
     DeckFM27Data candidate;
     char plugin[PATH_MAX];
     if (!DeckFM27DataRoot(&candidate, root.fileSystemRepresentation) ||
@@ -105,6 +142,7 @@ static void prepareFMData(NSString *root, NSDictionary *hashes) {
         return;
     }
     fmData = candidate;
+    fmPlayerOptions();
     char dir[PATH_MAX];
     BOOL view = DeckFM27WorkingDirectory(&fmData, NSTemporaryDirectory().fileSystemRepresentation, dir)
                 && !chdir(dir);
@@ -128,6 +166,7 @@ static BOOL entered;
 // returns to Swift. The loader owns process termination and the exit code.
 static void observeExit(int code, void *context) {
     (void)context;
+    fmEvent("exit", code);
     if (code) DeckObserveService(DeckServiceExit, code);
 }
 
@@ -234,6 +273,7 @@ void DeckMacObserveException(NSException *error) {
         [error.name isEqual:NSRangeException] ? 2 :
         [error.name isEqual:NSInternalInconsistencyException] ? 3 :
         [error.name isEqual:NSUndefinedKeyException] ? 4 : 0;
+    fmEvent("exception", category);
     DeckMacRuntimeIssue(7, category);
     memcpy(missingImport, prior, sizeof prior);
     errno = saved;
