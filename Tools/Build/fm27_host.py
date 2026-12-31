@@ -92,7 +92,7 @@ def check_fm27_graph(source):
     print("Verified FM27 JIT size for optional and required reporter graphs")
 
 
-def build(work, ipa, info, cache, *, keep_host):
+def build(work, ipa, info, cache, *, keep_host, compatibility=False):
     tag = "fm27duo" if keep_host else TAG
     # The two builds use separate trees and caches. Start the host early so
     # an SDK incompatibility surfaces while the adapters are compiling.
@@ -168,7 +168,15 @@ def build(work, ipa, info, cache, *, keep_host):
     if final["IDeckBuild"] != tag:
         raise ValueError("Unexpected build ID")
     with zipfile.ZipFile(result) as z:
-        check_duo_host(z.read("Payload/Madeira.app/Madeira"))
+        binary = z.read("Payload/Madeira.app/Madeira")
+        if not keep_host:
+            for marker in (b"Player.RecordDisconnectedPlaytime#1", b"[fm27-steam]", b"[fm27-cloud]"):
+                if marker not in binary:
+                    raise ValueError("Missing FM27 Steam client integration")
+        if compatibility:
+            print("Compatibility launcher: iOS 26 SDK, Duo may use a reduced window")
+        else:
+            check_duo_host(binary)
         app_version.check_package(z, u.EXTENSIONS, u.KIT, u.TUNNEL)
     return result, checksum
 
@@ -176,25 +184,27 @@ def build(work, ipa, info, cache, *, keep_host):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ipa", type=Path, help="Local copy of the official v0.5.0 IPA")
-    parser.add_argument("--xcode26", action="store_true", help="Rebuild the runtime only, keeping the pinned iOS 27 host")
+    sdk = parser.add_mutually_exclusive_group()
+    sdk.add_argument("--compat26", action="store_true", help="Compile both launcher and runtime with SDK 26")
+    sdk.add_argument("--xcode26", action="store_true", help="Rebuild the runtime only, keeping the pinned iOS 27 host")
     args = parser.parse_args()
     dest = device.ROOT / "outputs" / TAG
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(dest)
     if engine_cache.runtime_key(device.ROOT) != engine_cache.RUNTIME_KEY:
         raise ValueError("Source does not match the pinned engine")
-    if args.xcode26:
+    if args.xcode26 or args.compat26:
         if not __debug__ or platform.system() != "Darwin" or platform.machine() not in {"arm64", "x86_64"}:
             raise ValueError("Requires Python on macOS with assertions enabled")
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True)
         if not sdk.startswith("26."):
             raise ValueError("--xcode26 requires an iPhoneOS 26 SDK")
-        print("Using the original iOS 27 launcher with Mac runtime built with SDK", sdk.strip())
+        print("Compiling launcher" if args.compat26 else "Using original iOS 27 launcher", "runtime SDK", sdk.strip())
     else:
         device.configure()
     ipa, info = release(args.ipa, device.CACHE)
     with tempfile.TemporaryDirectory(prefix="gladios-fm27-") as tmp:
-        result, checksum = build(Path(tmp).resolve(), ipa, info, device.CACHE, keep_host=args.xcode26)
+        result, checksum = build(Path(tmp).resolve(), ipa, info, device.CACHE, keep_host=args.xcode26, compatibility=args.compat26)
         dest.mkdir(parents=True)
         target = dest / result.name
         shutil.copyfile(result, target)
