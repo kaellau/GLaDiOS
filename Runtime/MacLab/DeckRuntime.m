@@ -31,6 +31,7 @@ static void observeExit(int code, void *context) {
 static char missingImport[97];
 static bool fm27;
 static char linkProgress[80];
+extern NSArray *DeckFM27Preloads(NSString *, NSArray *);
 extern NSArray *DeckFM27DuoPlan(NSString *, NSArray *, NSDictionary *);
 
 // A generic status 9 could mean a fixup, TLS, page mapping or unwinding.
@@ -48,6 +49,22 @@ void DeckLinkProgress(const char *phase, const char *file) {
         }
     }
     snprintf(linkProgress, sizeof linkProgress, "%s", phase);
+}
+
+// Do not expose the raw error, which can include arbitrary guest symbols.
+void DeckLibraryFailure(const char *error, const char *file) {
+    if (!fm27) return;
+    const char *phase = "fixups";
+    if (strstr(error, "unresolved import ") == error) {
+        phase = "import";
+        if (strstr(error, "unresolved import _$s") == error) phase = "Swift import";
+        else if (strstr(error, "unresolved import __Z") == error) phase = "C++ import";
+    } else if (strstr(error, "chained")) phase = "chained fixups";
+    else if (strstr(error, "stream 0 at byte") || strstr(error, "rebase count")) phase = "rebase";
+    else if (strstr(error, "stream 1 at byte")) phase = "lazy bind";
+    else if (strstr(error, "stream 3 at byte")) phase = "weak bind";
+    else if (strstr(error, "bind")) phase = "bind";
+    DeckLinkProgress(phase, file);
 }
 
 void DeckMacMissingImport(const char *name) {
@@ -221,12 +238,16 @@ static int start(uint32_t appID, const char *directory, void *rx, void *rw, size
             int failure = DeckCLRConfigure(program, hashes, managed);
             if (failure) return failure;
         }
-        // Preserve the exact request and order used by DeckMacInspectLibraries.
+        // Reconstruct the inspected request before filtering optional preloads.
         // GuestLink discovers dependencies itself, including transitive ones.
         if (originalHost) {
             for (id file in supplemental) if (![file isKindOfClass:NSString.class]) return 7;
             supplemental = DeckFM27DuoPlan(program, supplemental, hashes);
             if (supplemental.count > GL_MAX_LIBRARIES) return 7;
+        }
+        if (fm27) {
+            supplemental = DeckFM27Preloads(program, supplemental);
+            if (!supplemental) return 7;
         }
         const char *paths[GL_MAX_LIBRARIES];
         size_t count = 0;

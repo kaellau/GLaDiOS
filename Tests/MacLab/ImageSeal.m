@@ -11,6 +11,7 @@ extern bool DeckMacCheckImage(const char *, FILE *);
 extern bool DeckMacImagesReady(void);
 
 extern CFDictionaryRef DeckMacInspectLibraries(const char *, CFArrayRef);
+extern NSArray *DeckFM27Preloads(NSString *, NSArray *);
 extern NSArray *DeckFM27DuoPlan(NSString *, NSArray *, NSDictionary *);
 
 static NSDictionary *inspect(NSString *path, NSArray *requests) {
@@ -124,6 +125,9 @@ int main(int argc, const char *argv[]) {
         NSString *base = [@(actual) stringByAppendingPathComponent:@"Demo.app/Contents"];
         NSString *main = [base stringByAppendingPathComponent:@"MacOS/Game"];
         NSString *file = [base stringByAppendingPathComponent:@"Frameworks/Demo.dylib"];
+        BOOL reporter = [mode hasPrefix:@"reporter"];
+        if (reporter) file = [base stringByAppendingPathComponent:
+            @"PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"];
         NSString *info = [base stringByAppendingPathComponent:@"Info.plist"];
         for (NSString *path in @[main, file]) {
             assert([fm createDirectoryAtPath:path.stringByDeletingLastPathComponent
@@ -143,6 +147,17 @@ int main(int argc, const char *argv[]) {
         assert(ftell(program) == 0);
         fclose(program);
         assert(!DeckMacImagesReady());
+        if (reporter) {
+            NSArray *other = @[@"game_plugin", @"libsteam_api.dylib", @"other/BacktraceMacUnity"];
+            assert([DeckFM27Preloads(main, other) isEqual:other]);
+            assert(!DeckMacImagesReady());
+            BOOL changed = [mode isEqual:@"reporter-changed"];
+            if (changed) writeImage(file, @"changed");
+            NSArray *plan = DeckFM27Preloads(main, [other arrayByAddingObject:file]);
+            assert(changed ? !plan : [plan isEqual:other]);
+            assert(DeckMacImagesReady() == !changed);
+            return 0;
+        }
         if ([mode isEqual:@"changed"]) writeImage(file, @"changed");
         if ([mode isEqual:@"hardlink"]) {
             NSString *other = [root stringByAppendingPathComponent:@"another-name"];

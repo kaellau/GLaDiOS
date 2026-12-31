@@ -229,6 +229,9 @@ static void *hook(const char *name) {
         target = 'library->path' if phase == 'library' else 'NULL'
         change(guest, anchor, 'DeckLinkProgress("' + phase + '", ' + target + ');\n    ' + anchor)
     change(guest, '#include "NativeGuest.h"', '#include "NativeGuest.h"\nextern void DeckLinkProgress(const char *, const char *);')
+    failure = 'LOG("[native] %s fixups failed: %s'
+    change(guest, failure, 'extern void DeckLibraryFailure(const char *, const char *);\n'
+           '                DeckLibraryFailure(error, library->path);\n                ' + failure)
     # Record a filtered diagnostic in the preprocessor already installed
     # by NativeGuest. Keep its existing allocation guard and recursion guard.
     allocation = '                    if (![error.name getCString:name maxLength:sizeof name encoding:NSUTF8StringEncoding])'

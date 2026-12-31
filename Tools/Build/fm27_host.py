@@ -79,6 +79,17 @@ def build(work, ipa, info, cache, *, keep_host):
             host = compile_host(work, cache)
         runtime.result()
 
+    # Test the same loader sources on the build Mac, without running guest code.
+    lab = device.ROOT / "Runtime/MacLab"
+    source = work / "mac/upstream"
+    device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-framework", "Foundation",
+               "-Iruntime", "-I" + str(lab), "runtime/GuestMemory.c", "runtime/GuestImage.c",
+               "runtime/GuestLink.c", lab / "DeckMacInspect.m", device.ROOT / "Tests/MacLab/ImageSeal.m",
+               "-o", "seal", cwd=source)
+    for mode in ("valid", "changed", "reporter", "reporter-changed"):
+        device.run("./seal", mode, cwd=source, timeout=30)
+    print("Verified FM27 crash reporter preload and image integrity checks")
+
     stage = work / "input"
     device.run("ditto", "-x", "-k", ipa, stage)
     app, kit = stage / "Payload/Madeira.app", stage / u.KIT

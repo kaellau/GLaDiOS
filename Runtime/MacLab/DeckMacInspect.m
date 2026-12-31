@@ -174,6 +174,26 @@ bool DeckMacCheckImage(const char *path, FILE *stream) {
     return true;
 }
 
+// The stock launcher requires every requested Unity plug-in in its inspected
+// graph. Verify the crash reporter against that same seal, but do not make
+// its desktop exception handlers a prerequisite for entering the game.
+// GuestLink still discovers and binds any actual Mach-O dependencies.
+NSArray *DeckFM27Preloads(NSString *program, NSArray *files) {
+    NSString *contents = program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    NSString *reporter = [contents stringByAppendingPathComponent:
+        @"PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"];
+    if (![files containsObject:reporter]) return files;
+    const char *path = reporter.fileSystemRepresentation;
+    FILE *stream = path && digests[reporter] ? fopen(path, "rb") : NULL;
+    if (!stream) return nil;
+    bool ok = DeckMacCheckImage(path, stream);
+    fclose(stream);
+    if (!ok) return nil;
+    NSMutableArray *preloads = [files mutableCopy];
+    [preloads removeObject:reporter];
+    return preloads;
+}
+
 bool DeckMacSeal(NSString *executable, NSString *root, NSDictionary *hashes) {
     if (digests || !executable || ![hashes isKindOfClass:NSDictionary.class] ||
         hashes.count < 1 || hashes.count > GL_MAX_LIBRARIES + 2) return false;
