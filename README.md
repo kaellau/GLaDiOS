@@ -1,4 +1,4 @@
-# Football Manager 27 on iPhone
+# Football Manager 27 on iPhone Duo
 
 **This independent fork is for FM27 only.** All credit for the original [GLaDiOS](https://github.com/GeekerwanLab/GLaDiOS) goes to **Geekerwan and the GLaDiOS contributors**. Their Mac runtime, Steam integration and on-device JIT made this project possible.
 
