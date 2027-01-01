@@ -144,10 +144,22 @@ def build(work, ipa, info, cache, *, keep_host, compatibility=False):
     if not keep_host:
         device.replace_host(work, host, app)
     product = work / "mac/product"
-    validate = runpy.run_path(str(device.MAC_BUILD.with_name("package_files.py")))["validate"]
+    layout = runpy.run_path(str(device.MAC_BUILD.with_name("package_files.py")))
+    roots = Path(layout["ROOTS"])
+    security = source / "translation/Security"
+    device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-framework", "Foundation",
+               "-framework", "Security", "-I" + str(security), security / "Keychain.m",
+               source / "tests/test_system_roots.m", "-o", "system-roots", cwd=source)
+    device.run("./system-roots", product / roots, cwd=source, timeout=60)
     # Replace only the files on the Mac runtime allowlist in this temporary copy.
-    for item in validate(product):
+    for item in layout["validate"](product):
         target = app / item
+        # The original template lacks this one data resource. Keep the
+        # existing layout check for all code and other resource files.
+        if item == roots and not target.exists() and not target.is_symlink():
+            with target.open("xb") as handle:
+                handle.write((product / roots).read_bytes())
+            continue
         if not target.is_file() or target.is_symlink() or target.parent.is_symlink():
             raise ValueError(f"Unexpected Mac runtime layout: {item}")
         shutil.copy(product / item, target)
@@ -168,6 +180,10 @@ def build(work, ipa, info, cache, *, keep_host, compatibility=False):
     if final["IDeckBuild"] != tag:
         raise ValueError("Unexpected build ID")
     with zipfile.ZipFile(result) as z:
+        resource = "Payload/Madeira.app/" + roots.name
+        if z.namelist().count(resource) != 1 or z.read(resource) != (product / roots).read_bytes():
+            raise ValueError("Missing or altered Mac compatibility root candidates")
+        print("Verified FM27 TLS resource in signed app bundle")
         binary = z.read("Payload/Madeira.app/Madeira")
         if not keep_host:
             for marker in (b"Player.RecordDisconnectedPlaytime#1", b"[fm27-steam]", b"[fm27-cloud]"):

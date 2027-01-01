@@ -209,6 +209,18 @@ static void prepareFMData(NSString *root, NSDictionary *hashes, uint32_t appID) 
         return;
     }
     fmData = candidate;
+    NSString *roots = [NSBundle.mainBundle pathForResource:@"CompatibilityRootCertificates" ofType:@"plist"];
+    fmDataNote(roots ? "[fm27-tls] root resource present\n" : "[fm27-tls] root resource missing\n");
+    // One guest per process. Record only the result of the actual guest
+    // query, without making a test connection or changing trust settings.
+    [NSNotificationCenter.defaultCenter addObserverForName:@"DeckFM27NativeRoots" object:nil queue:nil
+        usingBlock:^(NSNotification *note) {
+            if (![note.object isKindOfClass:NSNumber.class]) return;
+            char line[96];
+            snprintf(line, sizeof line, "[fm27-tls] system roots requested, iOS accepted=%u\n",
+                     [note.object unsignedIntValue]);
+            fmDataNote(line);
+        }];
     DeckFM27Files(NSHomeDirectory(), appID, fmDataNote);
     fmPlayerOptions();
     char dir[PATH_MAX];

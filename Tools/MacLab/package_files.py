@@ -5,6 +5,8 @@ import shutil
 import zipfile
 
 ENGINE = "libGLaDiOSMac.dylib"
+# Keychain.m looks in the host bundle root, independently of curl's PEM.
+ROOTS = "CompatibilityRootCertificates.plist"
 ADAPTERS = {"ak" + name + ".dylib" for name in (
     "AppKit", "AudioToolbox", "AudioUnit", "Carbon", "CoreAudio", "CoreGraphics", "CoreServices",
     "GameController", "IOKit", "Metal", "MetalKit", "Security", "libcurl.4",
@@ -84,7 +86,8 @@ def validate(product: Path) -> list[Path]:
         folders["Frameworks"].add(MONO_NATIVE)
         folders["MonoRuntime"] = MONO_RESOURCES
     expected = [Path(directory, name) for directory, names in folders.items() for name in sorted(names)]
-    if {f.name for f in product.iterdir()} != folders.keys():
+    expected.append(Path(ROOTS))
+    if {f.name for f in product.iterdir()} != folders.keys() | {ROOTS}:
         raise ValueError("Mac 运行环境目录错误。")
     for directory, names in folders.items():
         base = product / directory
@@ -102,7 +105,7 @@ def stage(product: Path, app: Path) -> list[Path]:
     libraries = app / "Frameworks"
     if app.is_symlink() or libraries.is_symlink() or not libraries.is_dir():
         raise ValueError("Mac 运行环境目标目录无效。")
-    resources = sorted({app / item.parent for item in files if item.parent != Path("Frameworks")})
+    resources = sorted({app / item.parent for item in files if item.parent not in (Path("Frameworks"), Path("."))})
     for target in resources + [app / item for item in files]:
         if target.exists() or target.is_symlink():
             raise ValueError(f"Mac 运行库文件冲突 {target.name}")
