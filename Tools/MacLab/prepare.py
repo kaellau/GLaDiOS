@@ -323,6 +323,7 @@ def sources(cache: Path, out: Path, *, distribution=False) -> None:
         "LICENSE", "NOTICE.md", "runtime/", "translation/", "tools/build_curl.sh",
         "tools/build_shims.py", "tools/shim_stubs.py", "tools/classify.py",
         "tools/lldb_arena_publish.py", "tests/test_fixups.c",
+        "tools/package_public_roots.py", "tests/test_system_roots.m",
     ))
     unpack(fetch(cache, "macref.tar.gz"), out, ("shim/overrides/libSystem_Reservations.m",))
     curl = fetch(cache, "curl-8.14.1.tar.xz")

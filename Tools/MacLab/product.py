@@ -4,12 +4,14 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import os
+import plistlib
+import sys
 from pathlib import Path
 import shutil
 import subprocess
 
 from game import ROOT, sha256
-from package_files import ADAPTERS, ENGINE, RESOURCES, validate, CLR_PACKAGE, unpack_clr
+from package_files import ADAPTERS, ENGINE, RESOURCES, ROOTS, validate, CLR_PACKAGE, unpack_clr
 import prepare
 import mono_build
 
@@ -24,6 +26,21 @@ def resolve(cache: Path, offline: bool) -> None:
         if path.is_symlink() or offline and (not path.is_file() or sha256(path) != digest):
             raise ValueError(f"缺少可信的 Mac 运行环境构建依赖 {name}")
         prepare.fetch(cache, name)
+
+
+def package_roots(source: Path, out: Path) -> None:
+    # Only the public candidates in the digest-verified Tolkara archive.
+    # The iOS adapter independently evaluates each one before use.
+    pem = source / "translation/Security/PublicRoots/cacert.pem"
+    if sha256(pem) != "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285":
+        raise ValueError("Unexpected public certificate input")
+    dest = out / ROOTS
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(dest)
+    subprocess.run([sys.executable, "-B", source / "tools/package_public_roots.py", pem, dest], check=True)
+    certs = plistlib.loads(dest.read_bytes())
+    if not isinstance(certs, list) or len(certs) != 118 or len(set(certs)) != 118:
+        raise ValueError("Unexpected public certificate count")
 
 
 def configure(source: Path) -> None:
@@ -270,6 +287,18 @@ const GuestLinkSet *DeckFM27Images(void) { return &carried; }""")
     # The app is launched by SpringBoard. Set adapter options without
     # changing the host process arguments.
     translation = source / "translation"
+    # A single count lets FM27 distinguish an unused trust store from
+    # a failed certificate enumeration. Never log hosts or certificate data.
+    keychain = translation / "Security/Keychain.m"
+    match = "    if(!matching.count)return errSecItemNotFound;"
+    change(keychain, match, """    if (all && getenv("GLADIOS_FM27_RESUME")) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:@"DeckFM27NativeRoots"
+                                                               object:@(matching.count)];
+        });
+    }
+""" + match)
     # The product samples presentation times only on request. Do not enable
     # the stand-alone frame logger, GPU readback or command-buffer tracing.
     metal = translation / "Metal"
@@ -391,6 +420,7 @@ def build(cache: Path, output: Path, simulator=False, *, steam_usb=False, native
             raise ValueError(f"Mac 正式版不应包含调试接口 {file.name}")
     shutil.copy(source / "NOTICE.md", resources / "NOTICE.md")
     resources.rename(out / "MacRuntime")
+    package_roots(source, out)
     if not simulator and not native_only:
         unpack_clr(cache / CLR_PACKAGE, out)
         mono_build.build(cache, out)

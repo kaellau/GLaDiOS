@@ -20,6 +20,8 @@ class MacProductTests(unittest.TestCase):
         self.app = self.root / "Application.app"
         (self.app / "Frameworks").mkdir(parents=True)
         self.product = self.root / "product"
+        self.product.mkdir()
+        (self.product / files.ROOTS).write_bytes(b"fixture")
         for name, names in (("Frameworks", files.ADAPTERS | {files.ENGINE}),
                             ("MacRuntime", files.RESOURCES)):
             directory = self.product / name
@@ -29,6 +31,7 @@ class MacProductTests(unittest.TestCase):
 
     def test_exact_runtime_and_attribution(self):
         staged = files.stage(self.product, self.app)
+        self.assertIn(Path("CompatibilityRootCertificates.plist"), staged)
         self.assertIn(Path("MacRuntime/NOTICE.md"), staged)
         self.assertIn(Path("MacRuntime/ThirdParty.txt"), staged)
         self.assertIn(Path("Frameworks/libGLaDiOSMac.dylib"), staged)
@@ -44,6 +47,18 @@ class MacProductTests(unittest.TestCase):
             files.stage(self.product, self.app)
         self.assertFalse((self.app / "MacRuntime").exists())
         self.assertFalse((self.app / "Frameworks" / files.ENGINE).exists())
+
+    def test_system_roots_must_be_a_regular_bundle_resource(self):
+        root = self.product / files.ROOTS
+        root.unlink()
+        self.rejected()
+        root.symlink_to(self.product / "MacRuntime/NOTICE.md")
+        self.rejected()
+        root.unlink()
+        root.write_bytes(b"fixture")
+        (self.app / files.ROOTS).write_bytes(b"existing")
+        self.rejected()
+        self.assertEqual((self.app / files.ROOTS).read_bytes(), b"existing")
 
     def test_managed_runtime_rejects_partial_or_linked_inputs(self):
         folder = self.product / "ManagedRuntime"
