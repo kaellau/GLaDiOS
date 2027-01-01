@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #if !IDECK_PREVIEW && canImport(UIKit)
+import Combine
 import SwiftUI
 import UIKit
 import os
@@ -220,9 +221,25 @@ import os
                 try Task.checkCancellation()
                 guard let space = DeckMacCodeSpace(imageBytes: verified.imageBytes) else { throw DeckMacTrial.Failure.limit }
                 LogStore.shared.log("[mac] verified app=\(record.appID) build=\(record.buildID) files=\(verified.hashes.count) managed=\(verified.managed.count)")
-                if [4530410, 4530370].contains(record.appID) {
-                    state.advance(.checking, "Checking FM27 Steam Cloud saves…")
-                    try await SteamOwnedLibrary.shared.fmPrepare(Int(record.appID))
+                if [4530410, 4530370].contains(record.appID), SteamOwnedLibrary.cloudEnabled {
+                    let app = Int(record.appID)
+                    let library = SteamOwnedLibrary.shared
+                    // The launch cover hides Home during the pre-game check.
+                    // Observe this sync only, including a startup transfer already in flight.
+                    let watch = library.$cloud.map { $0[app]?.phase }.removeDuplicates().sink { phase in
+                        let note: String
+                        switch phase {
+                        case .uploading(let done, let total):
+                            note = deckText("正在上传云存档", "Uploading cloud saves") + " \(done)/\(total)"
+                        case .downloading(let done, let total):
+                            note = deckText("正在下载云存档", "Downloading cloud saves") + " \(done)/\(total)"
+                        default:
+                            note = deckText("正在检查 FM27 Steam 云存档…", "Checking FM27 Steam Cloud saves…")
+                        }
+                        state.advance(.checking, note)
+                    }
+                    defer { watch.cancel() }
+                    try await library.fmPrepare(app)
                     try Task.checkCancellation()
                 }
                 return Prepared(space: space, packs: nil, trial: verified, cover: state, fmAccount: verifiedAccount)

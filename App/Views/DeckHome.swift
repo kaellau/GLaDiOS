@@ -157,9 +157,7 @@ private struct DeckHero: View {
                 .shadow(color:.black.opacity(0.56),radius:7,y:3)
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
-            if !m.compact {
-                gameSummary
-            }
+            gameSummary
             let layout=m.stackActions ? AnyLayout(VStackLayout(alignment:.leading,spacing:10)) : AnyLayout(HStackLayout(spacing:m.upright ? 9 : 12))
             layout {
                 DeckAction(name:action,symbol:canPlay ? "play.fill" : "arrow.right",
@@ -212,7 +210,33 @@ private struct DeckHero: View {
         }
         .animation(reduce ? nil : .easeOut(duration:0.18),value:game.id)
     }
-    private var gameSummary: some View {
+    @ViewBuilder private var gameSummary: some View {
+        #if !IDECK_PREVIEW && canImport(UIKit)
+        if game.deckSteamID == 4530370, game.state.isInstalled {
+            let badge = DeckFM27CloudBadge(lastPlayed: game.lastPlayed)
+            if m.compact {
+                badge
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        playHistory
+                        badge
+                    }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 5) {
+                        playHistory
+                        badge
+                    }
+                }
+            }
+        } else if !m.compact {
+            playHistory
+        }
+        #else
+        if !m.compact { playHistory }
+        #endif
+    }
+
+    private var playHistory: some View {
         let layout=m.stackActions ? AnyLayout(VStackLayout(alignment:.leading,spacing:4)) : AnyLayout(HStackLayout(spacing:12))
         return layout {
             if game.minutesPlayed>0 {
