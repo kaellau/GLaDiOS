@@ -186,7 +186,7 @@ def build(work, ipa, info, cache, *, keep_host, compatibility=False):
         print("Verified FM27 TLS resource in signed app bundle")
         binary = z.read("Payload/Madeira.app/Madeira")
         if not keep_host:
-            for marker in (b"Player.RecordDisconnectedPlaytime#1", b"[fm27-steam]", b"[fm27-cloud]"):
+            for marker in (b"Player.RecordDisconnectedPlaytime#1", b"[fm27-steam]", b"[fm27-cloud]", b"Sync FM27 local careers"):
                 if marker not in binary:
                     raise ValueError("Missing FM27 Steam client integration")
         if compatibility:
