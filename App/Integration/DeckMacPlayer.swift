@@ -80,6 +80,7 @@ import os
         let packs: DeckMacStream?
         let trial: DeckMacTrial.Verified?
         let cover: DeckMacLaunch
+        var fmAccount: UInt64? = nil
     }
 
     // Also called when the common JIT coordinator returns a setup request
@@ -208,6 +209,7 @@ import os
                 } request: {
                     try await SteamOwnedLibrary.shared.deckTrialSource(record, owner: install.owner)
                 }
+                let verifiedAccount = SteamOwnedLibrary.shared.fmSession.steamID
                 try Task.checkCancellation()
                 state.advance(.checking, deckText("正在检查处理器架构和运行库…", "Checking processor architecture and libraries…"))
                 let check = Task.detached(priority: .userInitiated) {
@@ -218,7 +220,12 @@ import os
                 try Task.checkCancellation()
                 guard let space = DeckMacCodeSpace(imageBytes: verified.imageBytes) else { throw DeckMacTrial.Failure.limit }
                 LogStore.shared.log("[mac] verified app=\(record.appID) build=\(record.buildID) files=\(verified.hashes.count) managed=\(verified.managed.count)")
-                return Prepared(space: space, packs: nil, trial: verified, cover: state)
+                if [4530410, 4530370].contains(record.appID) {
+                    state.advance(.checking, "Checking FM27 Steam Cloud saves…")
+                    try await SteamOwnedLibrary.shared.fmPrepare(Int(record.appID))
+                    try Task.checkCancellation()
+                }
+                return Prepared(space: space, packs: nil, trial: verified, cover: state, fmAccount: verifiedAccount)
             }
             guard let profile = install.match.profile, let space = DeckMacCodeSpace(imageBytes: profile.imageBytes) else {
                 throw SteamFileError.invalid(DeckMacSparse.Message.mismatch())
@@ -313,6 +320,7 @@ import os
         progress.advance(.launching)
         LibraryController.shared.configure(enabled: true, ownsInput: false)
         GamepadInput.shared.beginMacSession()
+        let fm = DeckFM27Steam(install, scene: scene, verifiedAccount: prepared.fmAccount)
         SteamOwnedLibrary.shared.sessionChanged(active: true)
         let id = install.match.appID
         DeckStickPreferences.shared.select("mac." + String(id), pointer: true)
@@ -328,6 +336,15 @@ import os
                 LibraryController.shared.configure(enabled: true, ownsInput: true)
                 GamepadInput.shared.endMacSession()
                 SteamOwnedLibrary.shared.sessionChanged(active: false)
+                if fm != nil {
+                    Task {
+                        await fm?.finish()
+                        let account = SteamOwnedLibrary.shared
+                        if account.deckMacOwner == install.owner && SteamOwnedLibrary.cloudEnabled {
+                            await account.syncCloud(Int(id))
+                        }
+                    }
+                }
             }
             do {
                 let space = prepared.space
@@ -359,6 +376,7 @@ import os
                                                  mode: mode, compact: compact, verified: prepared.trial,
                                                  didOpen: {
                                                     progress.windowPresented()
+                                                    fm?.opened()
                                                     if prepared.trial == nil { markPlayed() }
                                                  },
                                                  played: markPlayed, report: { progress.report($0) })

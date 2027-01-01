@@ -88,6 +88,14 @@ static void *hook(const char *name) {
         void *binding = DeckHadesImport(name);
         if (binding) return binding;
     }""")
+    # Scope name fallbacks to a verified FM27 session. Preserve handle
+    # construction and RTLD_FIRST in the upstream loader.
+    opened = "    if (gl_placed(set,caller?&caller->image:&guest.image,caller?caller->path:guest.path,path,&index)) {"
+    change(guest, opened, """    bool found = gl_placed(set,caller?&caller->image:&guest.image,caller?caller->path:guest.path,path,&index);
+    extern bool DeckFM27Open(const GuestLinkSet *, const char *, size_t *, bool);
+    if (DeckFM27Open(set, path, &index, found)) {""")
+    change(guest, '#include "DeckImageList.inc"', """#include "DeckImageList.inc"
+const GuestLinkSet *DeckFM27Images(void) { return &carried; }""")
     # Keep the original syscall first. A differently cased name is a
     # compatibility fallback for reads, never a second write target.
     for lookup in ("case_variant(path,found,sizeof found)", "case_variant_at(directory,path,found,sizeof found)"):
@@ -100,6 +108,25 @@ static void *hook(const char *name) {
                   !strcmp(mode,"rbe") || !strcmp(mode,"reb")) && case_variant(""")
     change(guest, "    if (result && case_variant(path,found,sizeof found) && !(result=access(found,mode)))",
            "    if (result && (mode==F_OK || mode==R_OK) && case_variant(path,found,sizeof found) && !(result=access(found,mode)))")
+    # Use the same ENOENT/ENOTDIR retry sites as desktop case folding.
+    # No creation, write, permission failure or original success is redirected.
+    change(guest, '#include "GuestPaths.h"', '#include "GuestPaths.h"\n'
+           'extern bool DeckFM27Read(const char *, char *, size_t);')
+    for event, args, result in (("failure", "", "false"), ("success", ", long long size", "true")):
+        start = f"static void trace_{event}(const char *call, const char *path{args}) {{"
+        change(guest, start, start + "\n    extern void DeckFM27Observed(const char *, bool);"
+               f"\n    DeckFM27Observed(path, {result});")
+    # The original open wrappers log successes only with full tracing.
+    for api in ("open", "openat"):
+        miss = f'    if (fd<0) trace_failure("{api}",path);'
+        change(guest, miss, """    if (fd>=0 && !trace_guest && !(flags&O_CREAT)) {
+        extern void DeckFM27Observed(const char *, bool);
+        DeckFM27Observed(path, true);
+    }
+""" + miss)
+    for arg in ("path", "joined"):
+        lookup = f"gp_case_insensitive(NULL,{arg},found,size)"
+        change(guest, lookup, f"(DeckFM27Read({arg},found,size) || {lookup})")
     # Missing optional private libraries must not be mapped to the system
     # by their last component. Libraries present in the graph still use
     # the normal loader and the verified-file checks above.
@@ -194,6 +221,8 @@ static void *hook(const char *name) {
     change(guest, start_failure, start_failure + """
         if ([native_profile_identifier isEqualToString:@"steam-macos"]) {
             extern void DeckMacRuntimeIssue(int32_t, int32_t);
+            extern void DeckFM27MapFailure(int);
+            DeckFM27MapFailure(code);
             static atomic_bool reported, reserved;
             if ((prot & PROT_EXEC) && (code == EACCES || code == EPERM) &&
                 !atomic_exchange(&reported, true)) DeckMacRuntimeIssue(2, code);
@@ -229,6 +258,9 @@ static void *hook(const char *name) {
         target = 'library->path' if phase == 'library' else 'NULL'
         change(guest, anchor, 'DeckLinkProgress("' + phase + '", ' + target + ');\n    ' + anchor)
     change(guest, '#include "NativeGuest.h"', '#include "NativeGuest.h"\nextern void DeckLinkProgress(const char *, const char *);')
+    failure = 'LOG("[native] %s fixups failed: %s'
+    change(guest, failure, 'extern void DeckLibraryFailure(const char *, const char *);\n'
+           '                DeckLibraryFailure(error, library->path);\n                ' + failure)
     # Record a filtered diagnostic in the preprocessor already installed
     # by NativeGuest. Keep its existing allocation guard and recursion guard.
     allocation = '                    if (![error.name getCString:name maxLength:sizeof name encoding:NSUTF8StringEncoding])'
@@ -245,6 +277,12 @@ static void *hook(const char *name) {
     shutil.copy(LAB / "Adapters/DeckFrameClock.m", metal)
     change(metal / "Devices.m", "    AKInstallMetalPresentationDiagnostics(device);", "")
     kit = translation / "AppKit"
+    # Notify synchronously before runModal dispatches presentation to
+    # another thread. The notification carries no title or message.
+    entry = "- (NSInteger)runModal {"
+    change(kit / "Alerts.m", entry, entry + """
+    if ([self.messageText isEqualToString:@"Application Error"])
+        [NSNotificationCenter.defaultCenter postNotificationName:@"DeckGuestApplicationError" object:nil];""")
     # Keep alerts, desktop bounds and guest windows in the scene that
     # owns this launch, including when an external display is connected.
     shutil.copy(LAB / "Adapters/DeckLaunchScene.h", kit)
@@ -255,6 +293,16 @@ static void *hook(const char *name) {
             raise ValueError("Mac window scene lookup changed")
         path.write_text(text.replace("UIApplication.sharedApplication.connectedScenes", "DeckPlayerScenes()"))
     change(kit / "AppKit.m", "UIWindowScene *scene = notedScene;", "UIWindowScene *scene = DeckPlayerScenes().firstObject;")
+    for name in ("DeckFM27Scene.inc", "DeckFM27Switch.h"):
+        shutil.copy(LAB / "Adapters" / name, kit)
+    change(kit / "AppKit.m", "@implementation NSApplication {",
+           '#include "DeckFM27Scene.inc"\n@implementation NSApplication {')
+    # Scene notifications belong to the window that launched FM27. Older
+    # hosts without a scene keep the original application-wide fallback.
+    observers = """        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ak_becameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ak_resignedActive:) name:UIApplicationWillResignActiveNotification object:nil];"""
+    change(kit / "AppKit.m", observers, "        if (!DeckFM27ObserveScene(self)) {\n" +
+           "\n".join("    " + line for line in observers.splitlines()) + "\n        }")
     shutil.copy(LAB / "Adapters/DeckHadesApp.h", kit)
     for path in (kit / "AppKit.m", kit / "Nibs.m"):
         change(path, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckHadesApp.h"')

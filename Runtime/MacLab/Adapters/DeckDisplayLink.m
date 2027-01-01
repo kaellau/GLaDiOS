@@ -5,6 +5,14 @@
 #import <CoreVideo/CVBase.h>
 #import <CoreVideo/CVReturn.h>
 #import <mach/mach_time.h>
+#include <stdatomic.h>
+
+// No waiting for a callback from the UIKit thread. Each existing
+// display worker refreshes its own CADisplayLink when the scene returns.
+static atomic_uint deckDisplayGeneration;
+__attribute__((visibility("hidden"))) void DeckFM27RefreshDisplayLinks(void) {
+    atomic_fetch_add(&deckDisplayGeneration, 1);
+}
 
 typedef CVReturn (^DeckVideoHandler)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp *, uint64_t, uint64_t *);
 typedef CVReturn (*DeckFrame)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp *,
@@ -52,20 +60,32 @@ typedef CVReturn (*DeckFrame)(CFTypeRef, const CVTimeStamp *, const CVTimeStamp 
 - (void)pump {
     @autoreleasepool {
         NSThread *me = NSThread.currentThread;
-        CADisplayLink *timer = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
-        timer.preferredFramesPerSecond = self.fps;
         NSRunLoop *loop = NSRunLoop.currentRunLoop;
-        [timer addToRunLoop:loop forMode:NSDefaultRunLoopMode];
         while (YES) {
-            @synchronized (self) {
-                if (!_active || _worker != me) break;
-                _link = timer;
-            }
             @autoreleasepool {
-                [loop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+                unsigned generation = atomic_load(&deckDisplayGeneration);
+                CADisplayLink *timer = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+                timer.preferredFramesPerSecond = self.fps;
+                [timer addToRunLoop:loop forMode:NSDefaultRunLoopMode];
+                @try {
+                    @synchronized (self) {
+                        if (!_active || _worker != me) return;
+                        _link = timer;
+                    }
+                    if (generation) AKLog(@"[fm27-switch] display clock generation=%u", generation);
+                    while (generation == atomic_load(&deckDisplayGeneration)) {
+                        @autoreleasepool {
+                            [loop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+                        }
+                        @synchronized (self) {
+                            if (!_active || _worker != me) return;
+                        }
+                    }
+                } @finally {
+                    [timer invalidate];
+                }
             }
         }
-        [timer invalidate];
     }
 }
 @end

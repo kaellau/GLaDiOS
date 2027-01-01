@@ -67,7 +67,32 @@ def compile_host(work, cache):
                                rdr2=bool(pair), reuse_release_assets=True)
 
 
-def build(work, ipa, info, cache, *, keep_host):
+def check_fm27_graph(source):
+    # The stock host requests all Unity plug-ins. Exercise the inspector
+    # with both a supplemental and a transitively required reporter.
+    root = source / "fixture/fm.app/Contents"
+    reporter = root / "PlugIns/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity"
+    reporter.parent.mkdir(parents=True)
+    (root / "MacOS").mkdir()
+    (root / "Frameworks").mkdir()
+    clang = ["xcrun", "--sdk", "macosx", "clang", "-arch", "arm64"]
+    (source / "fixture.c").write_text("int main(void) { return 0; }")
+    demo = root / "MacOS/Football Manager 27 Demo"
+    device.run(*clang, "fixture.c", "-o", demo, cwd=source)
+    for name in ("Football Manager 27", "Other"):
+        shutil.copyfile(demo, demo.with_name(name))
+    (source / "report.c").write_text("int report(void) { return 1; }")
+    (source / "required.c").write_text("extern int report(void); int call(void) { return report(); }")
+    device.run(*clang, "-dynamiclib", "report.c", "-install_name",
+               "@loader_path/BacktraceMacUnity.bundle/Contents/MacOS/BacktraceMacUnity",
+               "-o", reporter, cwd=source)
+    shutil.copyfile(reporter, root / "Frameworks/GameAssembly.dylib")
+    device.run(*clang, "-dynamiclib", "required.c", reporter, "-o", root / "PlugIns/Required.dylib", cwd=source)
+    device.run("./seal", "fm-size", cwd=source, timeout=30)
+    print("Verified FM27 JIT size for optional and required reporter graphs")
+
+
+def build(work, ipa, info, cache, *, keep_host, compatibility=False):
     tag = "fm27duo" if keep_host else TAG
     # The two builds use separate trees and caches. Start the host early so
     # an SDK incompatibility surfaces while the adapters are compiling.
@@ -78,6 +103,36 @@ def build(work, ipa, info, cache, *, keep_host):
         if not keep_host:
             host = compile_host(work, cache)
         runtime.result()
+
+    # Test the same loader sources on the build Mac, without running guest code.
+    lab = device.ROOT / "Runtime/MacLab"
+    source = work / "mac/upstream"
+    device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-framework", "Foundation",
+               "-Iruntime", "-I" + str(lab), "runtime/GuestMemory.c", "runtime/GuestImage.c",
+               "runtime/GuestLink.c", lab / "DeckMacInspect.m", device.ROOT / "Tests/MacLab/ImageSeal.m",
+               "-o", "seal", cwd=source)
+    device.run("xcrun", "--sdk", "macosx", "clang", "-Iruntime", "-I" + str(lab),
+               "runtime/GuestPaths.c", device.ROOT / "Tests/MacLab/FM27Data.c",
+               "-o", "fm-data", cwd=source)
+    device.run("./fm-data", cwd=source, timeout=30)
+    device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-framework", "Foundation",
+               "-I" + str(lab), device.ROOT / "Tests/MacLab/FM27Files.m",
+               "-o", "fm-files-test", cwd=source)
+    device.run("./fm-files-test", cwd=source, timeout=30)
+    device.run("xcrun", "--sdk", "macosx", "clang", "-Iruntime", "-I" + str(lab),
+               device.ROOT / "Tests/MacLab/FM27Match.c", "-o", "fm-match", cwd=source)
+    device.run("./fm-match", cwd=source, timeout=30)
+    # Use the generated product adapter with a fake Metal device. No GPU
+    # or game assets are needed on the Intel packaging runner.
+    device.run("xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-I.", "-Itranslation/AKSupport",
+               "-framework", "Foundation", "-framework", "Metal", "translation/Metal/ManagedStorage.m",
+               device.ROOT / "Tests/MacLab/HeapSizing.m", "-o", "heap-sizing", cwd=source)
+    for order in ([], ["placement-first"]):
+        device.run("./heap-sizing", "--metal-managed-storage", *order, cwd=source, timeout=30)
+    check_fm27_graph(source)
+    for mode in ("valid", "changed", "reporter", "reporter-changed"):
+        device.run("./seal", mode, cwd=source, timeout=30)
+    print("Verified FM27 crash reporter preload and image integrity checks")
 
     stage = work / "input"
     device.run("ditto", "-x", "-k", ipa, stage)
@@ -113,7 +168,15 @@ def build(work, ipa, info, cache, *, keep_host):
     if final["IDeckBuild"] != tag:
         raise ValueError("Unexpected build ID")
     with zipfile.ZipFile(result) as z:
-        check_duo_host(z.read("Payload/Madeira.app/Madeira"))
+        binary = z.read("Payload/Madeira.app/Madeira")
+        if not keep_host:
+            for marker in (b"Player.RecordDisconnectedPlaytime#1", b"[fm27-steam]", b"[fm27-cloud]"):
+                if marker not in binary:
+                    raise ValueError("Missing FM27 Steam client integration")
+        if compatibility:
+            print("Compatibility launcher: iOS 26 SDK, Duo may use a reduced window")
+        else:
+            check_duo_host(binary)
         app_version.check_package(z, u.EXTENSIONS, u.KIT, u.TUNNEL)
     return result, checksum
 
@@ -121,25 +184,27 @@ def build(work, ipa, info, cache, *, keep_host):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ipa", type=Path, help="Local copy of the official v0.5.0 IPA")
-    parser.add_argument("--xcode26", action="store_true", help="Rebuild the runtime only, keeping the pinned iOS 27 host")
+    sdk = parser.add_mutually_exclusive_group()
+    sdk.add_argument("--compat26", action="store_true", help="Compile both launcher and runtime with SDK 26")
+    sdk.add_argument("--xcode26", action="store_true", help="Rebuild the runtime only, keeping the pinned iOS 27 host")
     args = parser.parse_args()
     dest = device.ROOT / "outputs" / TAG
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(dest)
     if engine_cache.runtime_key(device.ROOT) != engine_cache.RUNTIME_KEY:
         raise ValueError("Source does not match the pinned engine")
-    if args.xcode26:
+    if args.xcode26 or args.compat26:
         if not __debug__ or platform.system() != "Darwin" or platform.machine() not in {"arm64", "x86_64"}:
             raise ValueError("Requires Python on macOS with assertions enabled")
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True)
         if not sdk.startswith("26."):
             raise ValueError("--xcode26 requires an iPhoneOS 26 SDK")
-        print("Using the original iOS 27 launcher with Mac runtime built with SDK", sdk.strip())
+        print("Compiling launcher" if args.compat26 else "Using original iOS 27 launcher", "runtime SDK", sdk.strip())
     else:
         device.configure()
     ipa, info = release(args.ipa, device.CACHE)
     with tempfile.TemporaryDirectory(prefix="gladios-fm27-") as tmp:
-        result, checksum = build(Path(tmp).resolve(), ipa, info, device.CACHE, keep_host=args.xcode26)
+        result, checksum = build(Path(tmp).resolve(), ipa, info, device.CACHE, keep_host=args.xcode26, compatibility=args.compat26)
         dest.mkdir(parents=True)
         target = dest / result.name
         shutil.copyfile(result, target)

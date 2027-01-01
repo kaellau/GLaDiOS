@@ -64,6 +64,8 @@ static const char *gsv_string(const char *value, char *local, size_t size) {
 #define open(path, flags, mode) try_open(AT_FDCWD, path, flags, mode)
 #define openat(dir, path, flags, mode) try_open(dir, path, flags, mode)
 #define access(path, mode) try_access(path, mode)
+void DeckFM27Observed(const char *path, bool ok) { (void)path; (void)ok; }
+#define DeckFM27Read(...) false
 #include "CaseReads.inc"
 #undef open
 #undef openat

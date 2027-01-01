@@ -101,7 +101,9 @@ __attribute__((constructor)) static void deckMonitor(void) {
         NSNumber *tag = [nib number:@"NSTag" at:index];
         if (tag) ((NSControl *)view).tag = tag.integerValue;
     }""")
+    shutil.copy(LAB / "Adapters/DeckFM27Scroll.h", kit)
     main = kit / "AppKit.m"
+    change(main, "@implementation AKHostView {", '#include "DeckFM27Scroll.h"\n@implementation AKHostView {')
     change(main, '#import "AppKit.h"', '#import "AppKit.h"\n#import "DeckViews.h"')
     change(main, '#import "TouchControls.h"', '#import "TouchControls.h"\n#import "DeckInput.h"')
     change(main, 'UIPointerInteractionDelegate, AKTouchControlsDelegate>',
@@ -112,6 +114,10 @@ __attribute__((constructor)) static void deckMonitor(void) {
     BOOL _deckControllerActive;
     __weak UITouch *_deckFinger;
     NSTimer *_deckPressTimer;
+    CADisplayLink *_fmCoast;
+    DeckFM27Scroll _fmScroll;
+    CGPoint _fmStart;
+    BOOL _fmTouch;
     CGPoint _deckPressAt;""")
     press = "    [self postMouse:r ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:_last button:r];"
     change(main, press, "    if (!r && [self deckSchedulePress:t.anyObject]) return;\n" + press)
@@ -341,10 +347,24 @@ extern void DeckInstallDepthFormats(void);
 extern void DeckTrackDepthTexture(id<MTLTexture> texture);""")
     change(storage, "        replace(device,@selector(newHeapWithDescriptor:),",
            "        DeckInstallDepthFormats();\n        replace(device,@selector(newHeapWithDescriptor:),")
-    for owner in ("heap", "device"):
-        create = f"{owner}Texture({owner},selector,sharedTexture(descriptor));"
-        change(storage, "    return " + create, "    id texture = " + create +
-               "\n    DeckTrackDepthTexture(texture);\n    return texture;")
+    # Backport the sizing and placement fixes from GeekerwanLab/GLaDiOS #318.
+    shutil.copy(LAB / "Adapters/DeckHeapStorage.inc", metal)
+    sizing = "void AKInstallManagedStorage(Class device) {"
+    change(storage, sizing, '#include "DeckHeapStorage.inc"\n' + sizing)
+    change(storage, "        DeckInstallDepthFormats();",
+           "        DeckInstallDepthFormats();\n        DeckInstallHeapSizing(device);")
+    # Sizing and allocation must use identical storage modes for both kinds of heap.
+    shutil.copy(LAB / "Adapters/DeckHeapResources.inc", metal)
+    change(storage, "deviceHeap, deviceTexture, heapTexture;", "deviceHeap, deviceTexture;")
+    change(storage, "deviceBuffer, heapBuffer;", "deviceBuffer;")
+    change(storage, code[code.index("static id createHeapBuffer("):code.index("static id createDeviceHeap(")],
+           '#include "DeckHeapResources.inc"\n')
+    create_heap = code.index("static id createDeviceHeap(")
+    change(storage, code[code.index("    static dispatch_once_t once;", create_heap):code.index("    return heap;", create_heap)],
+           "    if (heap) deckTrackHeapResources(object_getClass(heap));\n")
+    create = "deviceTexture(device,selector,sharedTexture(descriptor));"
+    change(storage, "    return " + create, "    id texture = " + create +
+           "\n    DeckTrackDepthTexture(texture);\n    return texture;")
     shutil.copy(LAB / "Adapters/DeckReadback.inc", metal)
     encoder = "static void hookBlitEncoderClass(Class cls) {"
     change(metal / "BCTextures.m", encoder, '#include "DeckReadback.inc"\n' + encoder +
