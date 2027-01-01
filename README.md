@@ -84,6 +84,12 @@ In **GLaDiOS → Settings → Accounts**, enable **Steam Cloud saves**, then **S
 
 **There is no separate Cloud tab to find on the iPhone.** GLaDiOS checks Steam Cloud before launch and after a normal exit. Downloaded careers appear in FM27's ordinary **Load Game → FM27** list.
 
+### Check sync progress on Home
+
+Select FM27 on the Home screen. Beside **Last played**, the cloud indicator shows **Checking cloud…**, **Uploading** or **Downloading** with the number of files completed during a transfer. **Cloud synced** shows the time GLaDiOS last verified that your saves matched. Wait for a new check after a session before switching devices.
+
+If you see **Saves skipped**, look for names that differ only by capitalization. **Save conflict** means you should compare both copies before continuing. **Career sync off** means you should check both switches under Settings → Accounts.
+
 ### iPhone → Steam Deck
 
 1. On iPhone, use **Save As** and give the career a distinct name such as `United-Round-01`.

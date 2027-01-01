@@ -187,6 +187,9 @@ def integrate(replace, owned):
     replace("SteamCloud", anchor, '        if paths.fmDocuments == nil { ' + anchor.strip() + ' }')
     # iOS can store two careers that are the same filename to Windows.
     # Never let directory enumeration order decide which one wins.
+    anchor = "struct SteamCloudAudit: Equatable, Sendable {"
+    replace("SteamCloud", anchor, anchor + """
+    var fmSkippedCareers = false""")
     anchor = "        for file in listing.files where file.persistState == 0 {"
     replace("SteamCloud", anchor, r'''        var ambiguous = Set<String>()
         if let docs = paths.fmDocuments, paths.fmLocalCareers {
@@ -204,6 +207,7 @@ def integrate(replace, owned):
                 if !cloudNames.insert(name).inserted { ambiguous.insert(name) }
             }
             if !ambiguous.isEmpty {
+                audit.fmSkippedCareers = true
                 SteamLog.event("[fm27-cloud] skipped case-colliding careers=\(ambiguous.count), use Save As with distinct names")
             }
         }
